@@ -364,6 +364,68 @@ def svg_lines(labels, series, colors, names, h=200, cap=None, unit="Mbps"):
 
 
 # ------------------------------------------------------------------ ana
+def company_totals(start, end):
+    """Tum ag icin sirket bazinda indirme/yukleme."""
+    res = {}
+    dns = {}
+    for _sa, da, ib, _ob in nfdump(start, end, "dstip", lan_filter("src")):
+        res.setdefault(company(da) or "bilinmiyor", [0, 0])[0] += ib
+    for sa, _da, ib, _ob in nfdump(start, end, "srcip", lan_filter("dst")):
+        res.setdefault(company(sa) or "bilinmiyor", [0, 0])[1] += ib
+    return sorted(res.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))
+
+
+def conn_page(head, names, today_use, bidir, dns):
+    p = [head.replace("WIT – İnternet Kullanımı", "WIT – Kim nereye bağlanıyor")]
+    if nav_header:
+        p.append(nav_header("baglantilar.html", NOW.strftime("%d.%m.%Y %H:%M")) + "<main>")
+    else:
+        p.append("<main>")
+    st = NOW.replace(hour=0, minute=0)
+
+    p.append('<h2>Şirketlere göre toplam (bütün ofis)</h2><div class="grid2">')
+    for title, start in (("Bugün", st), ("Son 7 gün", NOW - dt.timedelta(days=7))):
+        rows = company_totals(start, NOW)
+        tot = sum(u + d for _, (u, d) in rows) or 1
+        p.append('<div class="card"><b>%s</b><table><tr><th>Şirket</th><th class="n">İndirme</th><th class="n">Yükleme</th><th>Pay</th></tr>' % title)
+        for co, (u, d) in rows[:12]:
+            pct = 100.0 * (u + d) / tot
+            p.append('<tr><td>%s</td><td class="n">%s</td><td class="n">%s</td><td><span class="bar" style="width:%dpx"></span> %%%.0f</td></tr>'
+                     % (esc(co), fmt_b(d), fmt_b(u), max(2, int(pct * 1.2)), pct))
+        if not rows:
+            p.append('<tr><td colspan=4 class="mut">Veri yok.</td></tr>')
+        p.append("</table></div>")
+    p.append("</div>")
+
+    p.append('<h2>Cihaz cihaz: bugün nereye bağlandı?</h2><div class="card"><p class="mut" style="margin-top:0">Cihazın adına tıklayın. '
+             'Sarı satırlar şirket toplamı, altındakiler tek tek adresler. Bir şirkete büyük <b>yükleme</b> genelde fotoğraf/video yedeği veya bulut eşitlemesidir.</p>')
+    for k, (ip, (u, d)) in enumerate(sorted(today_use.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))[:15]):
+        dests_all = top_dest(ip, st, NOW, bidir, n=200)
+        byco = {}
+        for dip, (du, dd) in dests_all:
+            c = byco.setdefault(dest_name(dip, dns) or "bilinmiyor", [0, 0])
+            c[0] += du
+            c[1] += dd
+        p.append('<details%s><summary><b>%s</b> %s – %s indirme, %s yükleme</summary><table><tr><th>Hedef</th><th>Adres</th><th class="n">İndirme</th><th class="n">Yükleme</th></tr>'
+                 % (" open" if k == 0 else "", esc(names.get(ip, ip)), esc("(" + ip + ")" if ip in names else ""), fmt_b(d), fmt_b(u)))
+        for co, (cu, cd) in sorted(byco.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))[:8]:
+            p.append('<tr class="co"><td><b>%s</b></td><td class="mut">şirket toplamı</td><td class="n"><b>%s</b></td><td class="n"><b>%s</b></td></tr>' % (esc(co), fmt_b(cd), fmt_b(cu)))
+        for dip, (du, dd) in dests_all[:10]:
+            rn = rdns(dip, dns)
+            p.append('<tr><td>%s</td><td class="mut">%s%s</td><td class="n">%s</td><td class="n">%s</td></tr>' % (
+                esc(dest_name(dip, dns) or "bilinmiyor"), esc(dip), esc(" · " + rn) if rn else "", fmt_b(dd), fmt_b(du)))
+        p.append("</table></details>")
+    if not today_use:
+        p.append('<p class="mut">Bugün için veri yok.</p>')
+    p.append("</div>")
+    p.append('<p class="mut">Şirket adları IP adresinin sahibinden (iptoasn.com listesi) bulunur; aynı şirketin farklı hizmetleri '
+             '(ör. Google Fotoğraflar ve YouTube) ayrılamaz. Sayfa içerikleri ve ziyaret edilen adresler kaydedilmez.</p></main></body></html>')
+    tmp = os.path.join(OUT_DIR, ".baglantilar.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("".join(p))
+    os.replace(tmp, os.path.join(OUT_DIR, "baglantilar.html"))
+
+
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     names, speeds = load_conf()
@@ -416,7 +478,7 @@ def main():
             tables.append((title, st, use))
 
     # ---- sayfa
-    p = ["""<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8">
+    head = """<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="300">
 <title>WIT – İnternet Kullanımı</title><style>
 :root{--bg:#f4f5f7;--card:#fff;--ink:#202124;--mut:#6b6f76;--line:#e3e5e8;--y:#f5c400}
@@ -432,7 +494,9 @@ th{color:var(--mut);font-weight:600}td.n{text-align:right;font-variant-numeric:t
 .tag{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--mut)}
 details summary{cursor:pointer}.warn{background:#fff4ce;color:#5c4400;border-radius:8px;padding:10px 12px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:800px){.grid2{grid-template-columns:1fr}}
-</style></head><body>"""]
+tr.co td{background:rgba(245,196,0,.14)}
+</style></head><body>"""
+    p = [head]
     if nav_header:
         p.append(nav_header("trafik.html", NOW.strftime("%d.%m.%Y %H:%M")) + "<main>")
     else:
@@ -469,28 +533,7 @@ details summary{cursor:pointer}.warn{background:#fff4ce;color:#5c4400;border-rad
             p.append('<tr><td colspan=6 class="mut">Veri yok.</td></tr>')
         p.append("</table></div>")
 
-    # bugun: cihaz detaylari
-    if today_use:
-        st = NOW.replace(hour=0, minute=0)
-        p.append('<h2>Bugün en çok kullananlar nereye bağlanıyor?</h2><div class="card">')
-        for ip, (u, d) in sorted(today_use.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))[:8]:
-            dests_all = top_dest(ip, st, NOW, bidir, n=200)
-            dests = dests_all[:10]
-            byco = {}
-            for dip, (du, dd) in dests_all:
-                c = byco.setdefault(dest_name(dip, dns) or "bilinmiyor", [0, 0])
-                c[0] += du
-                c[1] += dd
-            p.append('<details><summary><b>%s</b> %s – %s indirme, %s yükleme</summary><table><tr><th>Hedef</th><th>Adres</th><th class="n">İndirme</th><th class="n">Yükleme</th></tr>'
-                     % (esc(names.get(ip, ip)), esc("(" + ip + ")" if ip in names else ""), fmt_b(d), fmt_b(u)))
-            for co, (cu, cd) in sorted(byco.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))[:8]:
-                p.append('<tr style="background:#fffbe6"><td><b>%s</b></td><td class="mut">şirket toplamı</td><td class="n"><b>%s</b></td><td class="n"><b>%s</b></td></tr>' % (esc(co), fmt_b(cd), fmt_b(cu)))
-            p.append('<tr><th colspan="4" class="mut" style="font-weight:600">En çok veri alışverişi yapılan adresler</th></tr>')
-            for dip, (du, dd) in dests:
-                p.append('<tr><td>%s</td><td class="mut">%s%s</td><td class="n">%s</td><td class="n">%s</td></tr>' % (
-                    esc(dest_name(dip, dns) or "bilinmiyor"), esc(dip), esc(" · " + rdns(dip, dns)) if rdns(dip, dns) else "", fmt_b(dd), fmt_b(du)))
-            p.append("</table></details>")
-        p.append("</div>")
+    p.append('<div class="card">Hangi cihazın hangi şirketlere bağlandığını görmek için üstteki <a href="baglantilar.html"><b>Bağlantılar</b></a> sekmesine bakın.</div>')
 
     # saat bazli en cok kullananlar (bugun)
     p.append('<h2>Saat saat en çok kullanan cihazlar (son 24 saat)</h2><div class="card"><table><tr><th>Saat</th><th>1.</th><th>2.</th><th>3.</th></tr>')
@@ -513,6 +556,9 @@ details summary{cursor:pointer}.warn{background:#fff4ce;color:#5c4400;border-rad
     with open(tmp, "w", encoding="utf-8") as f:
         f.write("".join(p))
     os.replace(tmp, os.path.join(OUT_DIR, "trafik.html"))
+
+    if have_data:
+        conn_page(head, names, today_use, bidir, dns)
 
     cache = {"hourly": hourly, "dns2": dict(list(dns.items())[-6000:])}
     with open(CACHE + ".tmp", "w") as f:
