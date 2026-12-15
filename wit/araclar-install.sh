@@ -4,7 +4,7 @@
 #   sudo bash araclar-install.sh
 # Tekrar calistirmak guvenlidir: ayar dosyalarina dokunmaz, sadece programlari gunceller.
 set -e
-BASE="https://raw.githubusercontent.com/destekwit9-cyber/wit-destek/master/wit"
+BASE="${BASE:-https://raw.githubusercontent.com/destekwit9-cyber/wit-destek/master/wit}"
 mkdir -p /opt/wit-report /etc/wit-report /var/lib/wit-report
 install -d -m 700 /var/lib/wit-backup
 
