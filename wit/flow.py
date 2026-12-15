@@ -229,13 +229,21 @@ def speed_section():
     out = ['<h2 id="hiz">Hat hız testi (sağlayıcının verdiği gerçek hız)</h2>'
            '<div class="grid2">']
     for line in sorted({r["hat"] for r in rows}):
-        rs = [r for r in rows if r["hat"] == line][-48:]
+        allr = [r for r in rows if r["hat"] == line]
+        rs = [r for r in allr if not r.get("hata")][-48:]
+        err = allr[-1] if allr and allr[-1].get("hata") else None
+        if not rs:
+            out.append('<div class="card"><b>%s</b> <span class="mut">henüz başarılı ölçüm yok</span>%s</div>' % (
+                esc(line), ('<p class="warn">Son deneme başarısız: %s</p>' % esc(err["hata"])) if err else ""))
+            continue
         labels = [r["t"][5:16].replace("T", " ") for r in rs]
         dn = [r.get("down", 0) for r in rs]
         up = [r.get("up", 0) for r in rs]
         last = rs[-1]
         out.append('<div class="card"><b>%s</b> <span class="mut">son ölçüm %s: ↓%.1f ↑%.1f Mbps, ping %.0f ms</span>'
                    % (esc(line), esc(labels[-1]), last.get("down", 0), last.get("up", 0), last.get("ping", 0)))
+        if err:
+            out.append('<p class="mut" style="color:#b3261e">%s ölçümü yapılamadı: %s</p>' % (esc(err["t"][11:16]), esc(err["hata"])))
         out.append(svg_lines(labels, [dn, up], ["#5b8def", "#f5a300"], ["İndirme", "Yükleme"], h=160))
         out.append('<p class="mut">Ölçüm anında hat başkası tarafından doluysa sonuç düşük çıkar; o saatteki kullanım için yukarıdaki grafiğe bakın.</p></div>')
     out.append("</div>")

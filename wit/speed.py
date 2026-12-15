@@ -40,8 +40,13 @@ def run(server):
     cmd = [BIN, "--accept-license", "--accept-gdpr", "-f", "json", "-p", "no"]
     if server and server != "auto":
         cmd += ["-s", server]
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=180).stdout
-    d = json.loads(out)
+    # systemd altinda HOME yok; speedtest lisans ayarini ~/.config altina yaziyor
+    env = dict(os.environ, HOME=os.environ.get("HOME") or "/root")
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=180, env=env)
+    try:
+        d = json.loads(p.stdout)
+    except ValueError:
+        raise RuntimeError((p.stderr or p.stdout or "speedtest cevap vermedi").strip()[:200])
     return {
         "down": round(d["download"]["bandwidth"] * 8 / 1e6, 1),
         "up": round(d["upload"]["bandwidth"] * 8 / 1e6, 1),
