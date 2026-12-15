@@ -8,7 +8,7 @@ BASE="https://raw.githubusercontent.com/destekwit9-cyber/wit-destek/master/wit"
 mkdir -p /opt/wit-report /etc/wit-report /var/lib/wit-report
 install -d -m 700 /var/lib/wit-backup
 
-for f in notify.py speed.py fgt.py flow.py; do
+for f in notify.py speed.py fgt.py flow.py web.py; do
   curl -fsSL "$BASE/$f" -o "/opt/wit-report/$f"
 done
 chmod 755 /opt/wit-report/*.py
@@ -82,8 +82,22 @@ Persistent=true
 WantedBy=timers.target
 EOF
 
+# Rapor sayfalari sifreli: eski http.server yerine web.py
+mkdir -p /etc/systemd/system/wit-report-web.service.d
+cat > /etc/systemd/system/wit-report-web.service.d/sifre.conf <<'EOF'
+[Service]
+ExecStart=
+ExecStart=/usr/bin/python3 /opt/wit-report/web.py
+EOF
+
 systemctl daemon-reload
 systemctl enable --now wit-speed.timer wit-fgt.timer >/dev/null
+if [ ! -s /etc/wit-report/web.conf ]; then
+  echo
+  echo "== Rapor sayfalari icin kullanici adi ve sifre belirleyin =="
+  /usr/bin/python3 /opt/wit-report/web.py --sifre < /dev/tty
+fi
+systemctl restart wit-report-web.service
 echo "Ilk hiz testi yapiliyor (yaklasik 30 sn)..."
 /usr/bin/python3 /opt/wit-report/speed.py || true
 /usr/bin/python3 /opt/wit-report/fgt.py || true
@@ -95,7 +109,8 @@ print("HIZ TESTI: %s  indirme %.1f Mbps, yukleme %.1f Mbps, ping %.0f ms  (%s, d
     r["hat"], r["down"], r["up"], r["ping"], r.get("sunucu", ""), r.get("dis_ip", ""), r.get("hata", "")))
 P
 echo
-echo "ARACLAR KURULDU."
+echo "ARACLAR KURULDU. Sayfalar artik kullanici adi/sifre ister."
+echo "  Sifre degistirmek: sudo python3 /opt/wit-report/web.py --sifre"
 echo "  Hiz grafigi : http://10.50.50.10:8080/trafik.html (en altta)"
 echo "  Cihazlar    : http://10.50.50.10:8080/cihazlar.html (FortiGate anahtari girilince)"
 echo "  FortiGate anahtari: sudo nano /etc/wit-report/fortigate.conf"
