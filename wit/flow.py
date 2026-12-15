@@ -133,7 +133,9 @@ def usage(start, end):
     """cihaz -> [upload_bytes, download_bytes]"""
     use = {}
     up_rows = nfdump(start, end, "srcip", lan_filter("src"))
-    bidir = any(r[3] > 0 for r in up_rows)
+    # FortiGate NetFlow tek yonlu; nfdump %obyt alanina ibyt ile ayni degeri
+    # yazabiliyor (indirme=yukleme hatasi). Indirmeyi her zaman ayri sorguyla say.
+    bidir = False
     for sa, _da, ib, ob in up_rows:
         u = use.setdefault(sa, [0, 0])
         u[0] += ib
