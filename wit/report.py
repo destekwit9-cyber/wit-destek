@@ -14,6 +14,12 @@ import re
 import sqlite3
 import subprocess
 import urllib.request
+import sys as _sys
+_sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from nav import header as nav_header
+except Exception:  # nav.py yoksa eski basit baslik
+    nav_header = None
 try:
     from zoneinfo import ZoneInfo
     TZ = ZoneInfo("Europe/Istanbul")
@@ -293,8 +299,11 @@ th{color:var(--mut);font-weight:600}.chart{width:100%;height:auto}.grid{stroke:v
 details pre{white-space:pre-wrap;font-size:12px;max-height:380px;overflow:auto;background:var(--bg);padding:10px;border-radius:8px}
 .warn{background:#fff4ce;color:#5c4400;border-radius:8px;padding:8px 12px;margin:8px 0}
 </style></head><body>""")
-    p.append('<header><b>WIT Destek</b> Uzak destek raporu<span><a href="trafik.html" style="color:#f5c400">İnternet kullanımı →</a> · Güncellendi: %s · 15 dakikada bir yenilenir</span></header><main>'
-             % NOW.strftime("%d.%m.%Y %H:%M"))
+    if nav_header:
+        p.append(nav_header("index.html", NOW.strftime("%d.%m.%Y %H:%M")) + "<main>")
+    else:
+        p.append('<header><b>WIT Destek</b> Uzak destek raporu<span><a href="trafik.html" style="color:#f5c400">İnternet kullanımı →</a> · Güncellendi: %s · 15 dakikada bir yenilenir</span></header><main>'
+                 % NOW.strftime("%d.%m.%Y %H:%M"))
     for e in (dberr, gherr):
         if e:
             p.append('<div class="warn">%s</div>' % esc(e))

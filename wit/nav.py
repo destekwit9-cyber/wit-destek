@@ -1,0 +1,40 @@
+"""WIT rapor sayfalarinin ortak ust menusu (index.html, trafik.html, cihazlar.html)."""
+import html
+
+PAGES = [
+    ("index.html", "Uzak destek", "Bağlanan cihazlar, destek oturumları, indirme sayıları"),
+    ("trafik.html", "İnternet kullanımı", "Hangi cihaz ne kadar indirip yüklüyor, hatların doluluğu"),
+    ("trafik.html#hiz", "Hız testi", "Sağlayıcının saat saat verdiği gerçek hız"),
+    ("cihazlar.html", "Ağdaki cihazlar", "Şu an bağlı olan ve daha önce görülen bütün cihazlar"),
+]
+
+CSS = """
+.wn{background:#202124;border-bottom:4px solid #f5c400;position:sticky;top:0;z-index:10}
+.wn-in{max-width:1180px;margin:0 auto;padding:10px 18px;display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.wn-logo{color:#fff;font-weight:800;font-size:20px;letter-spacing:.5px;text-decoration:none}
+.wn-logo span{color:#f5c400}
+.wn-tabs{display:flex;gap:6px;flex:1;justify-content:center;flex-wrap:wrap}
+.wn-tabs a{color:#e8eaed;text-decoration:none;padding:8px 16px;border-radius:999px;font-weight:600;font-size:14px;border:1px solid #3c4043;white-space:nowrap}
+.wn-tabs a:hover{border-color:#f5c400;color:#fff}
+.wn-tabs a.on{background:#f5c400;color:#202124;border-color:#f5c400}
+.wn-time{color:#9aa0a6;font-size:12px;text-align:right;line-height:1.3}
+.wn-head{max-width:1180px;margin:18px auto 0;padding:0 18px}
+.wn-head h1{margin:0;font-size:24px}
+.wn-head p{margin:4px 0 0;color:#6b6f76}
+@media(max-width:760px){.wn-tabs{justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;width:100%;order:3}.wn-time{margin-left:auto}}
+"""
+
+
+def header(active, updated, note="15 dakikada bir yenilenir"):
+    """active: PAGES icindeki href. updated: 'GG.AA.YYYY SS:DD'."""
+    tabs = []
+    title, desc = "", ""
+    for href, name, d in PAGES:
+        on = href == active
+        if on:
+            title, desc = name, d
+        tabs.append('<a href="%s"%s>%s</a>' % (href, ' class="on"' if on else "", html.escape(name)))
+    return ('<style>%s</style><nav class="wn"><div class="wn-in"><a class="wn-logo" href="index.html">WIT<span>·</span>Ofis</a>'
+            '<div class="wn-tabs">%s</div><div class="wn-time">Güncellendi<br><b>%s</b> · %s</div></div></nav>'
+            '<div class="wn-head"><h1>%s</h1><p>%s</p></div>'
+            % (CSS, "".join(tabs), html.escape(updated), html.escape(note), html.escape(title), html.escape(desc)))

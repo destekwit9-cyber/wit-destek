@@ -144,7 +144,12 @@ header a{color:#f5c400}main{max-width:1100px;margin:0 auto;padding:18px}
 table{width:100%;border-collapse:collapse;background:#fff;border-radius:10px;overflow:hidden}
 th,td{padding:7px 10px;border-bottom:1px solid #e3e5e8;text-align:left}th{background:#fafafa;font-weight:600}
 .off td{color:#9aa0a6}.mut{color:#6b6f76}.tag{font-size:12px;background:#eef;padding:1px 6px;border-radius:8px}
-</style></head><body><header><b>WIT · Ağdaki cihazlar</b><span><a href="trafik.html">İnternet kullanımı</a> · <a href="index.html">Destek raporu</a> · Güncellendi: ZAMAN</span></header><main>""".replace("ZAMAN", e(NOW.strftime("%d.%m.%Y %H:%M")))]
+</style></head><body>"""]
+    try:
+        from nav import header as nav_header
+        p.append(nav_header("cihazlar.html", NOW.strftime("%d.%m.%Y %H:%M")) + "<main>")
+    except Exception:
+        p.append('<header><b>WIT · Ağdaki cihazlar</b><span><a href="trafik.html">İnternet kullanımı</a> · <a href="index.html">Destek raporu</a> · Güncellendi: %s</span></header><main>' % e(NOW.strftime("%d.%m.%Y %H:%M")))
     online = sum(1 for _, s in rows if s.get("son") == ts)
     p.append('<p>Şu an bağlı: <b>%d</b> cihaz · Bugüne kadar görülen: <b>%d</b>. Gri satırlar şu an bağlı değil.</p>' % (online, len(rows)))
     p.append("<table><tr><th>Cihaz</th><th>IP</th><th>Ağ</th><th>MAC</th><th>İlk görülme</th><th>Son görülme</th></tr>")
