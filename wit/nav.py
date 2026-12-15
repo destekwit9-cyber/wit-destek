@@ -18,11 +18,24 @@ CSS = """
 .wn-tabs a:hover{border-color:#f5c400;color:#fff}
 .wn-tabs a.on{background:#f5c400;color:#202124;border-color:#f5c400}
 .wn-time{color:#9aa0a6;font-size:12px;text-align:right;line-height:1.3}
+.wn-olc{background:#f5c400;color:#202124;border:0;border-radius:999px;padding:8px 16px;font-weight:800;font-size:14px;cursor:pointer;white-space:nowrap}
+.wn-olc:disabled{opacity:.6;cursor:wait}
+.wn-msg{display:none;max-width:1180px;margin:10px auto 0;padding:10px 16px;border-radius:10px;background:#fff4ce;color:#5c4400;font-weight:600}
 .wn-head{max-width:1180px;margin:18px auto 0;padding:0 18px}
 .wn-head h1{margin:0;font-size:24px}
 .wn-head p{margin:4px 0 0;color:#6b6f76}
-@media(max-width:760px){.wn-tabs{justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;width:100%;order:3}.wn-time{margin-left:auto}}
+@media(max-width:760px){.wn-tabs{justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;flex:0 0 100%;order:3}.wn-olc{margin-left:auto}.wn-time{display:none}}
 """
+
+
+JS = """<script>
+function wnOlc(){var b=document.getElementById("wnolc"),m=document.getElementById("wnmsg");
+b.disabled=true;m.style.display="block";m.textContent="Ölçüm isteği gönderiliyor…";
+fetch("olc",{method:"POST"}).then(function(r){return r.text().then(function(t){m.textContent=t;
+if(r.ok){var n=90,i=setInterval(function(){n--;m.textContent="Ölçülüyor… "+n+" sn sonra sonuçlar açılacak.";
+if(n<=0){clearInterval(i);location.href="trafik.html?t="+Date.now()+"#hiz";}},1000);}else{b.disabled=false;}});})
+.catch(function(){m.textContent="Sunucuya ulaşılamadı.";b.disabled=false;});}
+</script>"""
 
 
 def header(active, updated, note="15 dakikada bir yenilenir"):
@@ -35,6 +48,7 @@ def header(active, updated, note="15 dakikada bir yenilenir"):
             title, desc = name, d
         tabs.append('<a href="%s"%s>%s</a>' % (href, ' class="on"' if on else "", html.escape(name)))
     return ('<style>%s</style><nav class="wn"><div class="wn-in"><a class="wn-logo" href="index.html">WIT<span>·</span>Ofis</a>'
-            '<div class="wn-tabs">%s</div><div class="wn-time">Güncellendi<br><b>%s</b> · %s</div></div></nav>'
+            '<div class="wn-tabs">%s</div><button class="wn-olc" id="wnolc" onclick="wnOlc()" title="İki hattın o anki hızını ölçer (en fazla 20 dakikada bir)">⚡ Şimdi ölç</button>'
+            '<div class="wn-time">Güncellendi<br><b>%s</b> · %s</div></div></nav><div class="wn-msg" id="wnmsg"></div>%s'
             '<div class="wn-head"><h1>%s</h1><p>%s</p></div>'
-            % (CSS, "".join(tabs), html.escape(updated), html.escape(note), html.escape(title), html.escape(desc)))
+            % (CSS, "".join(tabs), html.escape(updated), html.escape(note), JS, html.escape(title), html.escape(desc)))
