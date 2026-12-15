@@ -363,7 +363,7 @@ details summary{cursor:pointer}.warn{background:#fff4ce;color:#5c4400;border-rad
     p.append("</table></div>")
 
     p.append('<p class="mut">Veri kaynağı: FortiGate NetFlow (cihaz, hedef ve bayt sayısı; sayfa içerikleri kaydedilmez). Cihaz isimleri: <code>%s</code>. '
-             'Telefonlar her bağlanışta farklı IP alabilir; isimleri buna göre güncelleyin. Kayıtlar 60 gün saklanır.</p></main></body></html>' % CONF)
+             'Telefonlar her bağlanışta farklı IP alabilir; isimleri buna göre güncelleyin. Kayıtlar en fazla 60 gün ve 2 GB saklanır.</p></main></body></html>' % CONF)
 
     tmp = os.path.join(OUT_DIR, ".trafik.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
@@ -375,10 +375,10 @@ details summary{cursor:pointer}.warn{background:#fff4ce;color:#5c4400;border-rad
         json.dump(cache, f)
     os.replace(CACHE + ".tmp", CACHE)
 
-    # 60 gunden eski kayitlari sil (gunde bir)
+    # 60 gunden eski / 2 GB'i asan kayitlari sil (gunde bir)
     stamp = os.path.join(OUT_DIR, ".expire")
     if not os.path.exists(stamp) or (dt.datetime.now().timestamp() - os.path.getmtime(stamp)) > 86400:
-        subprocess.run(["nfexpire", "-e", FLOW_DIR, "-t", "60d"], capture_output=True, timeout=300)
+        subprocess.run(["nfexpire", "-e", FLOW_DIR, "-s", "2G", "-t", "60d"], capture_output=True, timeout=300)
         open(stamp, "w").close()
 
 
