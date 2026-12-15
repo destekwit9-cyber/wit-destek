@@ -88,6 +88,7 @@ cat > /etc/systemd/system/wit-report-web.service.d/sifre.conf <<'EOF'
 [Service]
 ExecStart=
 ExecStart=/usr/bin/python3 /opt/wit-report/web.py
+LoadCredential=web.conf:/etc/wit-report/web.conf
 EOF
 
 systemctl daemon-reload

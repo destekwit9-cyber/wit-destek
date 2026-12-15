@@ -23,9 +23,11 @@ ITER = 200_000
 
 
 def load():
+    # servis DynamicUser ile calisiyor; sifre dosyasini systemd LoadCredential ile okur
+    path = os.path.join(os.environ["CREDENTIALS_DIRECTORY"], "web.conf") if os.environ.get("CREDENTIALS_DIRECTORY") else CONF
     c = {}
     try:
-        for raw in open(CONF, encoding="utf-8"):
+        for raw in open(path, encoding="utf-8"):
             if "=" in raw:
                 k, v = [x.strip() for x in raw.split("=", 1)]
                 c[k] = v
