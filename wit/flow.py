@@ -212,7 +212,7 @@ def asn_db():
         try:
             import gzip
             import urllib.request
-            with urllib.request.urlopen(ASN_URL, timeout=60) as r:
+            with urllib.request.urlopen(urllib.request.Request(ASN_URL, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as r:
                 data = gzip.decompress(r.read())
             with open(ASN_FILE + ".tmp", "wb") as f:
                 f.write(data)
