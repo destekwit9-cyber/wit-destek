@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Telegram bildirimi. Ayar: /etc/wit-report/telegram.conf
+    token = 123456:ABC...
+    chat_id = -100123456789
+Dosya yoksa ya da bos ise sessizce hicbir sey gondermez.
+Elle deneme:  sudo python3 /opt/wit-report/notify.py "deneme mesaji"
+"""
+import json
+import sys
+import urllib.parse
+import urllib.request
+
+CONF = "/etc/wit-report/telegram.conf"
+
+
+def _conf():
+    c = {}
+    try:
+        for raw in open(CONF, encoding="utf-8"):
+            line = raw.split("#", 1)[0].strip()
+            if "=" in line:
+                k, v = [x.strip() for x in line.split("=", 1)]
+                c[k] = v
+    except FileNotFoundError:
+        pass
+    return c
+
+
+def telegram(text):
+    c = _conf()
+    if not c.get("token") or not c.get("chat_id"):
+        return False
+    data = urllib.parse.urlencode({"chat_id": c["chat_id"], "text": "[WIT sunucu] " + text}).encode()
+    try:
+        with urllib.request.urlopen("https://api.telegram.org/bot%s/sendMessage" % c["token"], data, timeout=20) as r:
+            return json.load(r).get("ok", False)
+    except Exception as e:
+        print("telegram hatasi:", e, file=sys.stderr)
+        return False
+
+
+if __name__ == "__main__":
+    ok = telegram(" ".join(sys.argv[1:]) or "Deneme mesajı")
+    print("gonderildi" if ok else "GONDERILEMEDI (telegram.conf'u kontrol edin)")

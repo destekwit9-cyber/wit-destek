@@ -212,6 +212,29 @@ def mbps(b, seconds):
     return b * 8 / seconds / 1e6 if seconds else 0
 
 
+def speed_section():
+    """wit-speed'in olctugu hat hizlari (speed.json)."""
+    try:
+        rows = json.load(open(os.path.join(OUT_DIR, "speed.json")))
+    except Exception:
+        return ""
+    if not rows:
+        return ""
+    out = ['<h2>Hat hız testi (sağlayıcının verdiği gerçek hız)</h2><div class="grid2">']
+    for line in sorted({r["hat"] for r in rows}):
+        rs = [r for r in rows if r["hat"] == line][-48:]
+        labels = [r["t"][5:16].replace("T", " ") for r in rs]
+        dn = [r.get("down", 0) for r in rs]
+        up = [r.get("up", 0) for r in rs]
+        last = rs[-1]
+        out.append('<div class="card"><b>%s</b> <span class="mut">son ölçüm %s: ↓%.1f ↑%.1f Mbps, ping %.0f ms</span>'
+                   % (esc(line), esc(labels[-1]), last.get("down", 0), last.get("up", 0), last.get("ping", 0)))
+        out.append(svg_lines(labels, [dn, up], ["#5b8def", "#f5a300"], ["İndirme", "Yükleme"], h=160))
+        out.append('<p class="mut">Ölçüm anında hat başkası tarafından doluysa sonuç düşük çıkar; o saatteki kullanım için yukarıdaki grafiğe bakın.</p></div>')
+    out.append("</div>")
+    return "".join(out)
+
+
 def svg_lines(labels, series, colors, names, h=200, cap=None, unit="Mbps"):
     w = 860
     n = len(labels)
@@ -245,6 +268,11 @@ def svg_lines(labels, series, colors, names, h=200, cap=None, unit="Mbps"):
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     names, speeds = load_conf()
+    try:  # FortiGate DHCP isimleri (wit-fgt yazar); cihazlar.conf'taki isimler onceliklidir
+        for ip, hn in json.load(open(os.path.join(OUT_DIR, "dhcp.json"))).items():
+            names.setdefault(ip, hn)
+    except Exception:
+        pass
     try:
         cache = json.load(open(CACHE))
     except Exception:
@@ -306,7 +334,7 @@ th{color:var(--mut);font-weight:600}td.n{text-align:right;font-variant-numeric:t
 details summary{cursor:pointer}.warn{background:#fff4ce;color:#5c4400;border-radius:8px;padding:10px 12px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:800px){.grid2{grid-template-columns:1fr}}
 </style></head><body>"""]
-    p.append('<header><b>WIT</b> İnternet kullanımı<span><a href="index.html">← WIT Destek raporu</a> · Güncellendi: %s · 15 dk\'da bir</span></header><main>' % NOW.strftime("%d.%m.%Y %H:%M"))
+    p.append('<header><b>WIT</b> İnternet kullanımı<span><a href="index.html">← WIT Destek raporu</a> · <a href="cihazlar.html">Ağdaki cihazlar</a> · Güncellendi: %s · 15 dk\'da bir</span></header><main>' % NOW.strftime("%d.%m.%Y %H:%M"))
 
     if not have_data:
         p.append('<div class="warn">Henüz veri yok. FortiGate NetFlow gönderimi açıldıktan sonra ilk veriler 5–10 dakika içinde görünür.</div>')
@@ -363,6 +391,8 @@ details summary{cursor:pointer}.warn{background:#fff4ce;color:#5c4400;border-rad
             cells.append("<td><b>%s</b><br><span class='mut'>↓%s ↑%s</span></td>" % (esc(names.get(ip, ip)), fmt_b(d), fmt_b(u)))
         p.append("<tr><td>%s</td>%s</tr>" % (h.strftime("%d.%m %H:00"), "".join(cells)))
     p.append("</table></div>")
+
+    p.append(speed_section())
 
     p.append('<p class="mut">Veri kaynağı: FortiGate NetFlow (cihaz, hedef ve bayt sayısı; sayfa içerikleri kaydedilmez). Cihaz isimleri: <code>%s</code>. '
              'Telefonlar her bağlanışta farklı IP alabilir; isimleri buna göre güncelleyin. Kayıtlar en fazla 60 gün ve 2 GB saklanır.</p></main></body></html>' % CONF)
