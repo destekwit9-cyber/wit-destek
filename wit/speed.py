@@ -62,7 +62,7 @@ def main():
         # "876 @ 9,13,17,3" -> sadece bu saatlerde olc
         if "@" in server:
             server, hrs = [x.strip() for x in server.split("@", 1)]
-            if str(now.hour) not in [h.strip() for h in hrs.split(",")]:
+            if "--hepsi" not in sys.argv and str(now.hour) not in [h.strip() for h in hrs.split(",")]:
                 continue
         rec = {"t": now.isoformat(), "hat": hat}
         try:
