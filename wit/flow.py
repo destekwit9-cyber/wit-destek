@@ -182,18 +182,102 @@ def top_dest(ip, start, end, bidir, n=6):
 _dns = {}
 
 
+ASN_FILE = "/opt/wit-report/ip2asn-v4-u32.tsv"
+ASN_URL = "https://iptoasn.com/data/ip2asn-v4-u32.tsv.gz"
+ASN_NICE = [  # AS kisaltmasi -> anlasilir sirket adi
+    ("GOOGLE", "Google"), ("AMAZON", "Amazon AWS"), ("APPLE", "Apple"), ("FACEBOOK", "Meta (Facebook/Instagram/WhatsApp)"),
+    ("MICROSOFT", "Microsoft"), ("AKAMAI", "Akamai (içerik dağıtımı)"), ("CLOUDFLARE", "Cloudflare"),
+    ("NETFLIX", "Netflix"), ("FASTLY", "Fastly (içerik dağıtımı)"), ("EDGECAST", "Edgio (içerik dağıtımı)"),
+    ("TWITTER", "X (Twitter)"), ("BYTEDANCE", "TikTok"), ("TIKTOK", "TikTok"), ("VALVE", "Steam"),
+    ("DROPBOX", "Dropbox"), ("ZOOM", "Zoom"), ("TTNET", "Türk Telekom"), ("TURKCELL", "Turkcell"),
+    ("VODAFONE", "Vodafone"), ("TURKNET", "TurkNet"), ("SUPERONLINE", "Superonline"), ("HETZNER", "Hetzner"),
+    ("OVH", "OVH"), ("DIGITALOCEAN", "DigitalOcean"), ("ORACLE", "Oracle Cloud"), ("YANDEX", "Yandex"),
+    ("TELEGRAM", "Telegram"), ("SPOTIFY", "Spotify"), ("WHATSAPP", "WhatsApp"), ("LINKEDIN", "LinkedIn"),
+]
+_asn = None
+
+
+def asn_db():
+    """ip2asn verisini yukler; 35 gunden eskiyse (gunde bir deneme) yeniler."""
+    global _asn
+    if _asn is not None:
+        return _asn
+    try:
+        age = dt.datetime.now().timestamp() - os.path.getmtime(ASN_FILE)
+    except OSError:
+        age = 10 ** 9
+    flag = os.path.join(OUT_DIR, ".asn-deneme")
+    if age > 35 * 86400 and not (os.path.exists(flag) and dt.datetime.now().timestamp() - os.path.getmtime(flag) < 86400):
+        open(flag, "w").close()
+        try:
+            import gzip
+            import urllib.request
+            with urllib.request.urlopen(ASN_URL, timeout=60) as r:
+                data = gzip.decompress(r.read())
+            with open(ASN_FILE + ".tmp", "wb") as f:
+                f.write(data)
+            os.replace(ASN_FILE + ".tmp", ASN_FILE)
+        except Exception:
+            pass
+    starts, ends, names = [], [], []
+    try:
+        for line in open(ASN_FILE, encoding="utf-8", errors="replace"):
+            p = line.rstrip("\n").split("\t")
+            if len(p) < 5 or p[2] == "0":
+                continue
+            starts.append(int(p[0]))
+            ends.append(int(p[1]))
+            names.append(p[4])
+    except OSError:
+        pass
+    _asn = (starts, ends, names)
+    return _asn
+
+
+def company(ip):
+    import bisect
+    starts, ends, names = asn_db()
+    if not starts:
+        return ""
+    try:
+        v = int(ipaddress.ip_address(ip))
+    except ValueError:
+        return ""
+    i = bisect.bisect_right(starts, v) - 1
+    if i < 0 or v > ends[i]:
+        return ""
+    raw = names[i]
+    up = raw.upper()
+    for key, nice in ASN_NICE:
+        if key in up:
+            return nice
+    return raw.split(" - ")[-1].strip()[:40]
+
+
+def rdns(ip, cache):
+    k = "r:" + ip
+    if k not in cache:
+        try:
+            socket.setdefaulttimeout(1.5)
+            cache[k] = socket.gethostbyaddr(ip)[0]
+        except Exception:
+            cache[k] = ""
+    return cache[k]
+
+
 def dest_name(ip, cache):
     if ip in cache:
         return cache[ip]
-    name = ""
-    try:
-        a = ipaddress.ip_address(ip)
-        for n, lbl in K_NETS:
-            if a in n:
-                name = lbl
-                break
-    except ValueError:
-        pass
+    name = company(ip)
+    if not name:
+        try:
+            a = ipaddress.ip_address(ip)
+            for n, lbl in K_NETS:
+                if a in n:
+                    name = lbl
+                    break
+        except ValueError:
+            pass
     if not name:
         try:
             socket.setdefaulttimeout(1.5)
@@ -293,7 +377,7 @@ def main():
     except Exception:
         cache = {}
     hourly = cache.get("hourly", {})
-    dns = cache.get("dns", {})
+    dns = cache.get("dns2", {})
 
     have_data = os.path.isdir(FLOW_DIR) and any(f.startswith("nfcapd.") and not f.endswith("current")
                                                 for _r, _d, fs in os.walk(FLOW_DIR) for f in fs)
@@ -390,11 +474,21 @@ details summary{cursor:pointer}.warn{background:#fff4ce;color:#5c4400;border-rad
         st = NOW.replace(hour=0, minute=0)
         p.append('<h2>Bugün en çok kullananlar nereye bağlanıyor?</h2><div class="card">')
         for ip, (u, d) in sorted(today_use.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))[:8]:
-            dests = top_dest(ip, st, NOW, bidir)
+            dests_all = top_dest(ip, st, NOW, bidir, n=200)
+            dests = dests_all[:10]
+            byco = {}
+            for dip, (du, dd) in dests_all:
+                c = byco.setdefault(dest_name(dip, dns) or "bilinmiyor", [0, 0])
+                c[0] += du
+                c[1] += dd
             p.append('<details><summary><b>%s</b> %s – %s indirme, %s yükleme</summary><table><tr><th>Hedef</th><th>Adres</th><th class="n">İndirme</th><th class="n">Yükleme</th></tr>'
                      % (esc(names.get(ip, ip)), esc("(" + ip + ")" if ip in names else ""), fmt_b(d), fmt_b(u)))
+            for co, (cu, cd) in sorted(byco.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))[:8]:
+                p.append('<tr style="background:#fffbe6"><td><b>%s</b></td><td class="mut">şirket toplamı</td><td class="n"><b>%s</b></td><td class="n"><b>%s</b></td></tr>' % (esc(co), fmt_b(cd), fmt_b(cu)))
+            p.append('<tr><th colspan="4" class="mut" style="font-weight:600">En çok veri alışverişi yapılan adresler</th></tr>')
             for dip, (du, dd) in dests:
-                p.append('<tr><td>%s</td><td class="mut">%s</td><td class="n">%s</td><td class="n">%s</td></tr>' % (esc(dest_name(dip, dns) or "bilinmiyor"), esc(dip), fmt_b(dd), fmt_b(du)))
+                p.append('<tr><td>%s</td><td class="mut">%s%s</td><td class="n">%s</td><td class="n">%s</td></tr>' % (
+                    esc(dest_name(dip, dns) or "bilinmiyor"), esc(dip), esc(" · " + rdns(dip, dns)) if rdns(dip, dns) else "", fmt_b(dd), fmt_b(du)))
             p.append("</table></details>")
         p.append("</div>")
 
@@ -420,7 +514,7 @@ details summary{cursor:pointer}.warn{background:#fff4ce;color:#5c4400;border-rad
         f.write("".join(p))
     os.replace(tmp, os.path.join(OUT_DIR, "trafik.html"))
 
-    cache = {"hourly": hourly, "dns": dict(list(dns.items())[-3000:])}
+    cache = {"hourly": hourly, "dns2": dict(list(dns.items())[-6000:])}
     with open(CACHE + ".tmp", "w") as f:
         json.dump(cache, f)
     os.replace(CACHE + ".tmp", CACHE)
