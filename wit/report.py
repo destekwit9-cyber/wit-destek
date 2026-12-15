@@ -23,7 +23,7 @@ except Exception:  # noqa
 OUT_DIR = "/var/lib/wit-report"
 DB = "/var/lib/rustdesk-server/db_v2.sqlite3"
 LOG_DIR = "/var/log/rustdesk-server"
-REPO = "witdestekwit-lab/wit-destek"
+REPOS = ["destekwit9-cyber/wit-destek", "witdestekwit-lab/wit-destek"]  # yeni + eski depo
 SNAP = os.path.join(OUT_DIR, "downloads.json")
 NOW = dt.datetime.now(TZ).replace(tzinfo=None)
 DAYS = 30
@@ -162,10 +162,12 @@ def downloads():
     cur = {}
     err = ""
     try:
-        req = urllib.request.Request(
-            "https://api.github.com/repos/%s/releases?per_page=100" % REPO,
-            headers={"User-Agent": "wit-report", "Accept": "application/vnd.github+json"})
-        rel = json.load(urllib.request.urlopen(req, timeout=20))
+        rel = []
+        for repo in REPOS:
+            req = urllib.request.Request(
+                "https://api.github.com/repos/%s/releases?per_page=100" % repo,
+                headers={"User-Agent": "wit-report", "Accept": "application/vnd.github+json"})
+            rel += json.load(urllib.request.urlopen(req, timeout=20))
         for r in rel:
             for a in r.get("assets", []):
                 n = a["name"]
@@ -291,7 +293,7 @@ th{color:var(--mut);font-weight:600}.chart{width:100%;height:auto}.grid{stroke:v
 details pre{white-space:pre-wrap;font-size:12px;max-height:380px;overflow:auto;background:var(--bg);padding:10px;border-radius:8px}
 .warn{background:#fff4ce;color:#5c4400;border-radius:8px;padding:8px 12px;margin:8px 0}
 </style></head><body>""")
-    p.append('<header><b>WIT Destek</b> Uzak destek raporu<span>Güncellendi: %s · 15 dakikada bir yenilenir</span></header><main>'
+    p.append('<header><b>WIT Destek</b> Uzak destek raporu<span><a href="trafik.html" style="color:#f5c400">İnternet kullanımı →</a> · Güncellendi: %s · 15 dakikada bir yenilenir</span></header><main>'
              % NOW.strftime("%d.%m.%Y %H:%M"))
     for e in (dberr, gherr):
         if e:

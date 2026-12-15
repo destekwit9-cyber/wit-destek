@@ -1,9 +1,9 @@
 #!/bin/bash
 # WIT Destek rapor sayfasi kurulumu (RustDesk sunucusunda, root olarak).
-# Konsoldan:  wget -q raw.githubusercontent.com/witdestekwit-lab/wit-destek/master/wit/report-install.sh
+# Konsoldan:  wget -q raw.githubusercontent.com/destekwit9-cyber/wit-destek/master/wit/report-install.sh
 #             sudo bash report-install.sh
 set -e
-BASE="https://raw.githubusercontent.com/witdestekwit-lab/wit-destek/master/wit"
+BASE="https://raw.githubusercontent.com/destekwit9-cyber/wit-destek/master/wit"
 mkdir -p /opt/wit-report /var/lib/wit-report
 
 curl -fsSL "$BASE/report.py" -o /opt/wit-report/report.py
