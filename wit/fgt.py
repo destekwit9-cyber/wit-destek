@@ -166,7 +166,8 @@ def main():
     if not c.get("host") or not c.get("token"):
         print("fortigate.conf bos: once API anahtarini girin", file=sys.stderr)
         return
-    backup(c)
+    if c.get("yedek", "").lower() == "evet":  # yedek icin yazma izni gerekiyor; varsayilan kapali
+        backup(c)
     try:
         devices(c)
     except Exception as e:
