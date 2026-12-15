@@ -7,7 +7,7 @@ Rapor sayfasi (flow.py) bu dosyadan grafik cizer.
 
 hiz.conf ornegi:
     TurkNet = auto              # sunucunun normal cikisi (wan2)
-    Türk Telekom = 12345        # bu speedtest sunucusu FortiGate'te wan1'e yonlendirildiyse
+    Türk Telekom = 876 @ 9,13,17,3   # wan1'e yonlendirilmis sunucu, sadece bu saatlerde
 """
 import datetime as dt
 import json
@@ -59,6 +59,11 @@ def main():
         rows = []
     now = dt.datetime.now().replace(microsecond=0)
     for hat, server in lines():
+        # "876 @ 9,13,17,3" -> sadece bu saatlerde olc
+        if "@" in server:
+            server, hrs = [x.strip() for x in server.split("@", 1)]
+            if str(now.hour) not in [h.strip() for h in hrs.split(",")]:
+                continue
         rec = {"t": now.isoformat(), "hat": hat}
         try:
             rec.update(run(server))
@@ -70,7 +75,7 @@ def main():
     with open(OUT + ".tmp", "w") as f:
         json.dump(rows, f)
     os.replace(OUT + ".tmp", OUT)
-    bad = [r for r in rows[-len(lines()):] if r.get("hata")]
+    bad = [r for r in rows if r["t"] == now.isoformat() and r.get("hata")]
     if bad and now.hour in (9, 14):
         telegram("Hız testi yapılamadı: " + ", ".join(r["hat"] for r in bad))
 
