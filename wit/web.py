@@ -20,6 +20,8 @@ ROOT = "/var/lib/wit-report"
 CONF = "/etc/wit-report/web.conf"
 PORT = 8080
 ITER = 200_000
+ISTEK = "/var/lib/wit-istek"  # systemd StateDirectory (web servisi yazabilir)
+ARALIK = 20 * 60  # elle hiz testi en fazla 20 dakikada bir
 
 
 def load():
@@ -104,6 +106,35 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not self._ok():
             return self._deny()
         super().do_HEAD()
+
+    def do_POST(self):
+        if not self._ok():
+            return self._deny()
+        origin = self.headers.get("Origin")
+        if origin and origin.split("://", 1)[-1] != self.headers.get("Host", ""):
+            return self._text(403, "Izin verilmedi.")
+        if self.path != "/olc":
+            return self._text(404, "Yok.")
+        son = os.path.join(ISTEK, "son")
+        try:
+            gecen = time.time() - os.path.getmtime(son)
+        except OSError:
+            gecen = ARALIK + 1
+        if gecen < ARALIK:
+            kalan = int((ARALIK - gecen) // 60) + 1
+            return self._text(429, "Son elle ölçüm %d dakika önce yapıldı. %d dakika sonra tekrar deneyebilirsiniz." % (int(gecen // 60), kalan))
+        try:
+            open(son, "w").close()
+            open(os.path.join(ISTEK, "olc"), "w").close()
+        except OSError as e:
+            return self._text(500, "Ölçüm başlatılamadı: %s" % e)
+        return self._text(200, "Ölçüm başladı. İki hat yaklaşık 1 dakikada ölçülür, sayfa kendiliğinden yenilenecek.")
+
+    def _text(self, code, msg):
+        self.send_response(code)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(msg.encode("utf-8"))
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-cache")

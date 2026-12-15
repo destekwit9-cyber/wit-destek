@@ -89,10 +89,35 @@ cat > /etc/systemd/system/wit-report-web.service.d/sifre.conf <<'EOF'
 ExecStart=
 ExecStart=/usr/bin/python3 /opt/wit-report/web.py
 LoadCredential=web.conf:/etc/wit-report/web.conf
+StateDirectory=wit-istek
+EOF
+
+# "Simdi olc" dugmesi: web servisi istek dosyasi birakir, root servisi olcer
+cat > /etc/systemd/system/wit-speed-now.path <<'EOF'
+[Unit]
+Description=WIT elle hiz testi istegi
+
+[Path]
+PathExists=/var/lib/wit-istek/olc
+
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/wit-speed-now.service <<'EOF'
+[Unit]
+Description=WIT elle hiz testi
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/rm -f /var/lib/wit-istek/olc
+ExecStart=/usr/bin/python3 /opt/wit-report/speed.py --hepsi
+ExecStartPost=/usr/bin/python3 /opt/wit-report/flow.py
 EOF
 
 systemctl daemon-reload
 systemctl enable --now wit-speed.timer wit-fgt.timer >/dev/null
+systemctl restart wit-report-web.service
+systemctl enable --now wit-speed-now.path >/dev/null
 if [ ! -s /etc/wit-report/web.conf ]; then
   echo
   echo "== Rapor sayfalari icin kullanici adi ve sifre belirleyin =="

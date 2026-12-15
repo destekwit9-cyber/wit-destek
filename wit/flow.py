@@ -226,7 +226,16 @@ def speed_section():
         return ""
     if not rows:
         return ""
-    out = ['<h2 id="hiz">Hat hız testi (sağlayıcının verdiği gerçek hız)</h2><div class="grid2">']
+    out = ['<h2 id="hiz">Hat hız testi (sağlayıcının verdiği gerçek hız)</h2>'
+           '<div class="card" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px">'
+           '<button id="olcbtn" onclick="olc()" style="background:#f5c400;border:0;border-radius:999px;padding:10px 20px;font-weight:700;font-size:15px;cursor:pointer">Şimdi ölç</button>'
+           '<span id="olcmsg" class="mut">İki hattın o anki hızını ölçer (yaklaşık 1 dakika). En fazla 20 dakikada bir yapılabilir.</span></div>'
+           '<script>function olc(){var b=document.getElementById("olcbtn"),m=document.getElementById("olcmsg");b.disabled=true;'
+           'fetch("olc",{method:"POST"}).then(function(r){return r.text().then(function(t){m.textContent=t;'
+           'if(r.ok){var n=90;var i=setInterval(function(){n--;m.textContent="Ölçülüyor… sayfa "+n+" sn sonra yenilenecek.";'
+           'if(n<=0){clearInterval(i);location.hash="hiz";location.reload();}},1000);}else{b.disabled=false;}});})'
+           '.catch(function(){m.textContent="Sunucuya ulaşılamadı.";b.disabled=false;});}</script>'
+           '<div class="grid2">']
     for line in sorted({r["hat"] for r in rows}):
         rs = [r for r in rows if r["hat"] == line][-48:]
         labels = [r["t"][5:16].replace("T", " ") for r in rs]
