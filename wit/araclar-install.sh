@@ -8,7 +8,7 @@ BASE="${BASE:-https://raw.githubusercontent.com/destekwit9-cyber/wit-destek/mast
 mkdir -p /opt/wit-report /etc/wit-report /var/lib/wit-report
 install -d -m 700 /var/lib/wit-backup
 
-for f in notify.py speed.py fgt.py flow.py web.py nav.py report.py; do
+for f in notify.py speed.py fgt.py flow.py web.py nav.py report.py canli.py; do
   curl -fsSL "$BASE/$f" -o "/opt/wit-report/$f"
 done
 chmod 755 /opt/wit-report/*.py
@@ -114,10 +114,26 @@ ExecStart=/usr/bin/python3 /opt/wit-report/speed.py --hepsi
 ExecStartPost=/usr/bin/python3 /opt/wit-report/flow.py
 EOF
 
+cat > /etc/systemd/system/wit-canli.service <<'EOF'
+[Unit]
+Description=WIT canli internet kullanimi (sadece sayfaya bakilirken FortiGate'i okur)
+After=network-online.target wit-report-web.service
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/wit-report/canli.py
+Restart=always
+RestartSec=10
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 systemctl daemon-reload
 systemctl enable --now wit-speed.timer wit-fgt.timer >/dev/null
 systemctl restart wit-report-web.service
 systemctl enable --now wit-speed-now.path >/dev/null
+systemctl enable wit-canli.service >/dev/null; systemctl restart wit-canli.service
 if [ ! -s /etc/wit-report/web.conf ]; then
   echo
   echo "== Rapor sayfalari icin kullanici adi ve sifre belirleyin =="

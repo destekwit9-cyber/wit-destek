@@ -3,6 +3,7 @@ import html
 
 PAGES = [
     ("index.html", "Uzak destek", "Bağlanan cihazlar, destek oturumları, indirme sayıları"),
+    ("canli.html", "● Canlı", "Şu an internete bağlı cihazlar ve anlık hızları"),
     ("trafik.html", "İnternet kullanımı", "Hangi cihaz ne kadar indirip yüklüyor, hatların doluluğu"),
     ("baglantilar.html", "Bağlantılar", "Hangi cihaz hangi şirkete/hizmete ne kadar veri gönderip aldı"),
     ("trafik.html#hiz", "Hız testi", "Sağlayıcının saat saat verdiği gerçek hız"),
@@ -11,11 +12,12 @@ PAGES = [
 
 CSS = """
 .wn{background:#202124;border-bottom:4px solid #f5c400;position:sticky;top:0;z-index:10}
-.wn-in{max-width:1180px;margin:0 auto;padding:10px 18px;display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.wn-in{max-width:1280px;margin:0 auto;padding:10px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+@media(max-width:1350px){.wn-time{display:none}}
 .wn-logo{color:#fff;font-weight:800;font-size:20px;letter-spacing:.5px;text-decoration:none}
 .wn-logo span{color:#f5c400}
 .wn-tabs{display:flex;gap:6px;flex:1;justify-content:center;flex-wrap:wrap}
-.wn-tabs a{color:#e8eaed;text-decoration:none;padding:8px 16px;border-radius:999px;font-weight:600;font-size:14px;border:1px solid #3c4043;white-space:nowrap}
+.wn-tabs a{color:#e8eaed;text-decoration:none;padding:7px 12px;border-radius:999px;font-weight:600;font-size:13.5px;border:1px solid #3c4043;white-space:nowrap}
 .wn-tabs a:hover{border-color:#f5c400;color:#fff}
 .wn-tabs a.on{background:#f5c400;color:#202124;border-color:#f5c400}
 .wn-time{color:#9aa0a6;font-size:12px;text-align:right;line-height:1.3}
@@ -46,7 +48,7 @@ def header(active, updated, note="15 dakikada bir yenilenir"):
     for href, name, d in PAGES:
         on = href == active
         if on:
-            title, desc = name, d
+            title, desc = name.lstrip("● "), d
         tabs.append('<a href="%s"%s>%s</a>' % (href, ' class="on"' if on else "", html.escape(name)))
     return ('<style>%s</style><nav class="wn"><div class="wn-in"><a class="wn-logo" href="index.html">WIT<span>·</span>Ofis</a>'
             '<div class="wn-tabs">%s</div><button class="wn-olc" id="wnolc" onclick="wnOlc()" title="İki hattın o anki hızını ölçer (en fazla 20 dakikada bir)">⚡ Şimdi ölç</button>'

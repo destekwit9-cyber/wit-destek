@@ -100,6 +100,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if not self._ok():
             return self._deny()
+        if self.path.startswith("/canli"):  # canli sayfaya bakiliyor: olcumu calistir
+            try:
+                open(os.path.join(ISTEK, "canli-izleniyor"), "w").close()
+            except OSError:
+                pass
         super().do_GET()
 
     def do_HEAD(self):
