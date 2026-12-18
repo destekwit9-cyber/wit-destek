@@ -46,7 +46,7 @@ def sessions(c):
         req = urllib.request.Request("https://%s/api/v2/monitor/firewall/session?count=1000&start=%d" % (c["host"], start),
                                      headers={"Authorization": "Bearer " + c["token"]})
         with urllib.request.urlopen(req, context=CTX, timeout=30) as r:
-            res = json.load(r).get("results") or {}
+            res = json.loads(r.read().decode("utf-8", "replace")).get("results") or {}
         det = res.get("details", []) if isinstance(res, dict) else res
         out.extend(det)
         if len(det) < 1000:
@@ -169,7 +169,7 @@ def iface_bytes(c):
     req = urllib.request.Request("https://%s/api/v2/monitor/system/interface" % c["host"],
                                  headers={"Authorization": "Bearer " + c["token"]})
     with urllib.request.urlopen(req, context=CTX, timeout=20) as r:
-        res = json.load(r).get("results") or {}
+        res = json.loads(r.read().decode("utf-8", "replace")).get("results") or {}
     if isinstance(res, list):
         res = {x.get("name"): x for x in res}
     return {k: (int(v.get("rx_bytes", 0)), int(v.get("tx_bytes", 0))) for k, v in res.items() if k in HAT}

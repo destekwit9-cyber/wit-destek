@@ -51,7 +51,7 @@ def api(c, path, raw=False):
                                  headers={"Authorization": "Bearer " + c["token"]})
     with urllib.request.urlopen(req, context=CTX, timeout=60) as r:
         body = r.read()
-    return body if raw else json.loads(body)
+    return body if raw else json.loads(body.decode("utf-8", "replace"))  # bazi cihaz adlari UTF-8 degil
 
 
 def backup(c):
