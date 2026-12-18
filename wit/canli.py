@@ -13,6 +13,7 @@ import os
 import ssl
 import sys
 import time
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -40,12 +41,22 @@ def conf():
     return c
 
 
+_SESS = ["session", "sessions"]  # FortiOS 7.0: session, 7.6: sessions
+
+
 def sessions(c):
     out, start = [], 0
     while start < 20000:
-        req = urllib.request.Request("https://%s/api/v2/monitor/firewall/session?count=1000&start=%d" % (c["host"], start),
+        req = urllib.request.Request("https://%s/api/v2/monitor/firewall/%s?count=1000&start=%d" % (c["host"], _SESS[0], start),
                                      headers={"Authorization": "Bearer " + c["token"]})
-        with urllib.request.urlopen(req, context=CTX, timeout=30) as r:
+        try:
+            r = urllib.request.urlopen(req, context=CTX, timeout=30)
+        except urllib.error.HTTPError as ex:
+            if ex.code == 404 and start == 0 and len(_SESS) > 1:
+                _SESS.pop(0)  # bu surumde diger adres gecerli
+                continue
+            raise
+        with r:
             res = json.loads(r.read().decode("utf-8", "replace")).get("results") or {}
         det = res.get("details", []) if isinstance(res, dict) else res
         out.extend(det)
