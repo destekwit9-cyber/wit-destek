@@ -6,6 +6,7 @@ Dosya yoksa ya da bos ise sessizce hicbir sey gondermez.
 Elle deneme:  sudo python3 /opt/wit-report/notify.py "deneme mesaji"
 """
 import json
+import os
 import sys
 import urllib.parse
 import urllib.request
@@ -26,11 +27,20 @@ def _conf():
     return c
 
 
+def _site():
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import wsite
+        return "WIT sunucu" if wsite.NAME == "WIT·Ofis" else wsite.NAME
+    except Exception:
+        return "WIT sunucu"
+
+
 def telegram(text):
     c = _conf()
     if not c.get("token") or not c.get("chat_id"):
         return False
-    data = urllib.parse.urlencode({"chat_id": c["chat_id"], "text": "[WIT sunucu] " + text}).encode()
+    data = urllib.parse.urlencode({"chat_id": c["chat_id"], "text": "[%s] " % _site() + text}).encode()
     try:
         with urllib.request.urlopen("https://api.telegram.org/bot%s/sendMessage" % c["token"], data, timeout=20) as r:
             return json.load(r).get("ok", False)

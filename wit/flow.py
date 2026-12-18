@@ -26,10 +26,8 @@ CACHE = os.path.join(OUT_DIR, "flow-cache.json")
 NOW = dt.datetime.now().replace(second=0, microsecond=0)
 
 # Hangi ic ag hangi hattan cikiyor
-LINES = {
-    "TurkNet": ["192.168.2.0/24", "10.50.50.0/24"],
-    "Türk Telekom": ["10.10.58.0/24"],
-}
+import wsite  # noqa: E402
+LINES = wsite.LINES
 PRIVATE = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16",
            "224.0.0.0/4", "255.255.255.255/32"]
 LAN_NETS = [n for v in LINES.values() for n in v]

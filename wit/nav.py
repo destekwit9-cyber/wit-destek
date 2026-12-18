@@ -1,5 +1,10 @@
 """WIT rapor sayfalarinin ortak ust menusu (index.html, trafik.html, cihazlar.html)."""
 import html
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import wsite  # noqa: E402
 
 PAGES = [
     ("index.html", "Uzak destek", "Bağlanan cihazlar, destek oturumları, indirme sayıları"),
@@ -40,17 +45,24 @@ if(n<=0){clearInterval(i);location.href="trafik.html?t="+Date.now()+"#hiz";}},10
 </script>"""
 
 
+OLC = '<button class="wn-olc" id="wnolc" onclick="wnOlc()" title="Hatların o anki hızını ölçer (en fazla 20 dakikada bir)">⚡ Şimdi ölç</button>'
+
+
 def header(active, updated, note="15 dakikada bir yenilenir"):
     """active: PAGES icindeki href. updated: 'GG.AA.YYYY SS:DD'."""
     tabs = []
     title, desc = "", ""
     for href, name, d in PAGES:
+        if (href == "index.html" and not wsite.DESTEK) or (href.endswith("#hiz") and not wsite.HIZ):
+            continue
         on = href == active
         if on:
             title, desc = name.lstrip("● "), d
         tabs.append('<a href="%s"%s>%s</a>' % (href, ' class="on"' if on else "", html.escape(name)))
-    return ('<style>%s</style><nav class="wn"><div class="wn-in"><a class="wn-logo" href="index.html">WIT<span>·</span>Ofis</a>'
-            '<div class="wn-tabs">%s</div><button class="wn-olc" id="wnolc" onclick="wnOlc()" title="İki hattın o anki hızını ölçer (en fazla 20 dakikada bir)">⚡ Şimdi ölç</button>'
+    nm = wsite.NAME
+    logo = html.escape(nm).replace("·", "<span>·</span>") if "·" in nm else html.escape(nm)
+    return ('<style>%s</style><nav class="wn"><div class="wn-in"><a class="wn-logo" href="%s">%s</a>'
+            '<div class="wn-tabs">%s</div>%s'
             '</div></nav><div class="wn-msg" id="wnmsg"></div>%s'
             '<div class="wn-head"><div><h1>%s</h1><p>%s</p></div><div class="wn-time">Güncellendi: <b>%s</b><br>%s</div></div>'
-            % (CSS, "".join(tabs), JS, html.escape(title), html.escape(desc), html.escape(updated), html.escape(note)))
+            % (CSS, "index.html" if wsite.DESTEK else "canli.html", logo, "".join(tabs), OLC if wsite.HIZ else "", JS, html.escape(title), html.escape(desc), html.escape(updated), html.escape(note)))

@@ -23,7 +23,8 @@ CONF = "/etc/wit-report/fortigate.conf"
 OUT_DIR = "/var/lib/wit-report"
 WATCH = "/var/lib/wit-istek/canli-izleniyor"  # web.py her canli.json isteginde dokunur
 INTERVAL = 10
-HAT = {"wan1": "Türk Telekom", "ppp1": "Türk Telekom", "wan2": "TurkNet"}
+import wsite  # noqa: E402
+HAT = wsite.WAN
 CTX = ssl.create_default_context()
 CTX.check_hostname = False
 CTX.verify_mode = ssl.CERT_NONE
@@ -58,12 +59,14 @@ def speeds():
     try:
         rows = json.load(open(os.path.join(OUT_DIR, "speed.json")))
     except Exception:
-        return {}
+        return dict(wsite.CAP)
     last = {}
     for r in rows:
         if not r.get("hata"):
             last[r["hat"]] = r
-    return {k: (v["down"], v["up"]) for k, v in last.items()}
+    out = dict(wsite.CAP)
+    out.update({k: (v["down"], v["up"]) for k, v in last.items()})
+    return out
 
 
 def write_json(data):
@@ -139,7 +142,9 @@ yukle();alarm();setInterval(yukle,5000);setInterval(alarm,60000);
 ORAN = 0.85          # kapasitenin %85'i
 SURE = 300           # 5 dakika boyunca
 SOGUMA = 1800        # duzeldikten sonra 30 dk ayni uyari tekrar gonderilmez
-IFACE = {"Türk Telekom": "wan1", "TurkNet": "wan2"}
+IFACE = {}
+for _i, _h in wsite.WAN.items():
+    IFACE.setdefault(_h, _i)
 ALARM_LOG = os.path.join(OUT_DIR, "alarmlar.json")
 _al = {"t": 0, "prev": None, "since": {}, "active": {}, "last_end": {}}
 
@@ -149,9 +154,9 @@ def capacity():
     try:
         rows = json.load(open(os.path.join(OUT_DIR, "speed.json")))
     except Exception:
-        return {}
+        rows = []
     lim = (dt.datetime.now() - dt.timedelta(days=7)).isoformat()
-    cap = {}
+    cap = dict(wsite.CAP)  # site.conf'taki paket hizi; hiz testi varsa onunla guncellenir
     for r in rows:
         if r.get("hata") or r["t"] < lim:
             continue
@@ -167,7 +172,7 @@ def iface_bytes(c):
         res = json.load(r).get("results") or {}
     if isinstance(res, list):
         res = {x.get("name"): x for x in res}
-    return {k: (int(v.get("rx_bytes", 0)), int(v.get("tx_bytes", 0))) for k, v in res.items() if k in ("wan1", "wan2")}
+    return {k: (int(v.get("rx_bytes", 0)), int(v.get("tx_bytes", 0))) for k, v in res.items() if k in HAT}
 
 
 def culprits(c, names, hat, yon):
@@ -246,7 +251,7 @@ def check_alarm(names):
                         lines.append("Şu an en çok kullananlar:")
                         for ip, nm, mbps, co in top:
                             lines.append("• %s (%s) %.1f Mbps → %s" % (nm, ip, mbps, co))
-                    lines.append("Canlı: http://10.50.50.10:8080/canli.html")
+                    lines.append("Canlı: %s/canli.html" % wsite.URL)
                     telegram("\n".join(lines))
                     log_alarm({"bas": dt.datetime.now().isoformat(timespec="seconds"), "hat": hat, "yon": yon,
                                "mbps": round(val, 1), "kap": kap, "cihazlar": [{"ip": t[0], "ad": t[1], "mbps": round(t[2], 1), "hedef": t[3]} for t in top]})
@@ -339,7 +344,7 @@ def main():
                                 "oturum": d["oturum"], "hedef": [{"ad": k, "up": mb(v[0]), "down": mb(v[1])} for k, v in top]})
             out_dev.sort(key=lambda x: -(x["down"] + x["up"]))
             hl = []
-            for ad in ("Türk Telekom", "TurkNet"):
+            for ad in wsite.LINES:
                 u, dn = lines.get(ad, [0, 0])
                 kap = sp.get(ad, (0, 0))
                 hl.append({"ad": ad, "down": mb(dn), "up": mb(u), "kap_down": kap[0], "kap_up": kap[1]})

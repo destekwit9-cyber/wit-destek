@@ -133,7 +133,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             open(os.path.join(ISTEK, "olc"), "w").close()
         except OSError as e:
             return self._text(500, "Ölçüm başlatılamadı: %s" % e)
-        return self._text(200, "Ölçüm başladı. İki hat yaklaşık 1 dakikada ölçülür, sayfa kendiliğinden yenilenecek.")
+        return self._text(200, "Ölçüm başladı. Hatlar yaklaşık 1 dakikada ölçülür, sayfa kendiliğinden yenilenecek.")
 
     def _text(self, code, msg):
         self.send_response(code)
