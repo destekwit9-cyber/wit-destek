@@ -53,6 +53,9 @@ def set_password():
             print("Sifreler ayni degil.")
             continue
         break
+    # terminal UTF-8 degilse (sudo, eksik LANG) Turkce harfler bozuk gelir: duzelt
+    fix = lambda t: t.encode("utf-8", "surrogateescape").decode("utf-8", "replace")  # noqa: E731
+    user, p1 = fix(user), fix(p1)
     salt = secrets.token_hex(16)
     os.makedirs(os.path.dirname(CONF), exist_ok=True)
     with open(CONF, "w", encoding="utf-8") as f:
