@@ -8,7 +8,7 @@ BASE="${BASE:-https://raw.githubusercontent.com/destekwit9-cyber/wit-destek/mast
 mkdir -p /opt/wit-report /etc/wit-report /var/lib/wit-report
 install -d -m 700 /var/lib/wit-backup
 
-for f in notify.py speed.py fgt.py flow.py web.py nav.py report.py canli.py; do
+for f in wsite.py notify.py speed.py fgt.py flow.py web.py nav.py report.py canli.py; do
   curl -fsSL "$BASE/$f" -o "/opt/wit-report/$f"
 done
 chmod 755 /opt/wit-report/*.py
