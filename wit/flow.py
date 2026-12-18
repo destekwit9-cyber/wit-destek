@@ -106,6 +106,9 @@ def tw(a, b):
 
 
 def nfdump(start, end, agg, filt, fields="%sa;%da;%ibyt;%obyt"):
+    if agg and fields == "%sa;%da;%ibyt;%obyt":
+        # nfdump 1.7.5+ toplamada sadece toplanan alanin yazilmasina izin veriyor
+        fields = {"srcip": "%sa;%sa;%ibyt;%obyt", "dstip": "%da;%da;%ibyt;%obyt"}.get(agg, fields)
     cmd = ["nfdump", "-R", FLOW_DIR, "-t", tw(start, end), "-q", "-N", "-o", "fmt:" + fields]
     if agg:
         cmd[1:1] = ["-a", "-A", agg]
