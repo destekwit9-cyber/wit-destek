@@ -32,7 +32,11 @@ def lines():
                 k, v = [x.strip() for x in line.split("=", 1)]
                 res.append((k, v))
     except FileNotFoundError:
-        res.append(("TurkNet", "auto"))
+        try:
+            import wsite
+            res.append((next(iter(wsite.LINES)), "auto"))
+        except Exception:
+            res.append(("TurkNet", "auto"))
     return res
 
 

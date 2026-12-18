@@ -123,6 +123,58 @@ Nice=5
 WantedBy=multi-user.target
 EOF
 
+if grep -qiE '^hiz_testi *= *evet' "$SC"; then
+  echo "== Hiz testi =="
+  if [ ! -x /opt/wit-report/speedtest ]; then
+    tmp=$(mktemp -d)
+    curl -fsSL https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-linux-x86_64.tgz -o "$tmp/st.tgz"
+    tar -xzf "$tmp/st.tgz" -C "$tmp" speedtest && install -m 755 "$tmp/speedtest" /opt/wit-report/speedtest
+    rm -rf "$tmp"
+  fi
+  cat > /etc/systemd/system/wit-speed.service <<'EOF'
+[Unit]
+Description=WIT hat hiz testi
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=5
+ExecStart=/usr/bin/python3 /opt/wit-report/speed.py
+EOF
+  cat > /etc/systemd/system/wit-speed.timer <<'EOF'
+[Unit]
+Description=WIT hat hiz testi
+
+[Timer]
+OnCalendar=*-*-* 09,13,17:50:00
+OnCalendar=*-*-* 03:50:00
+
+[Install]
+WantedBy=timers.target
+EOF
+  cat > /etc/systemd/system/wit-speed-now.path <<'EOF'
+[Unit]
+Description=WIT elle hiz testi istegi
+
+[Path]
+PathExists=/var/lib/wit-istek/olc
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  cat > /etc/systemd/system/wit-speed-now.service <<'EOF'
+[Unit]
+Description=WIT elle hiz testi
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/rm -f /var/lib/wit-istek/olc
+ExecStart=/usr/bin/python3 /opt/wit-report/speed.py --hepsi
+ExecStartPost=/usr/bin/python3 /opt/wit-report/flow.py
+EOF
+  HIZ=1
+fi
+
 systemctl daemon-reload
 if [ ! -s /etc/wit-report/web.conf ]; then
   echo
@@ -132,6 +184,10 @@ fi
 systemctl enable --now wit-nfcapd.service wit-flow.timer wit-fgt.timer >/dev/null
 systemctl enable wit-report-web.service wit-canli.service >/dev/null
 systemctl restart wit-report-web.service wit-canli.service || echo "UYARI: web servisi baslamadi (sifre belirlendi mi?)"
+if [ -n "$HIZ" ]; then
+  systemctl enable --now wit-speed.timer wit-speed-now.path >/dev/null
+  echo "Ilk hiz testi..."; /usr/bin/python3 /opt/wit-report/speed.py --hepsi || true
+fi
 /usr/bin/python3 /opt/wit-report/fgt.py || true
 /usr/bin/python3 /opt/wit-report/flow.py || true
 

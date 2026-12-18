@@ -148,6 +148,10 @@ def nfdump_agg_default(start, end, agg, filt):
         rows.append((ip, ip, byt, 0))
     return rows
 
+# ozel olmayan ama bize ait ic aglar (ornek: kamera agi 11.11.11.0/24) da "internet" sayilmasin
+PRIVATE = PRIVATE + [n for n in LAN_NETS if not ipaddress.ip_network(n, strict=False).is_private and n not in PRIVATE]
+
+
 def lan_filter(side):
     nets_ = " or ".join("%s net %s" % (side, n) for n in LAN_NETS)
     other = "dst" if side == "src" else "src"
@@ -395,6 +399,112 @@ def company_totals(start, end):
     return sorted(res.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))
 
 
+def _filt(side, nets_):
+    other = "dst" if side == "src" else "src"
+    own = " or ".join("%s net %s" % (side, n) for n in nets_)
+    priv = " or ".join("%s net %s" % (other, n) for n in PRIVATE)
+    return "(%s) and not (%s)" % (own, priv)
+
+
+def _page_start(head, title, active, note=None):
+    p = [head.replace("WIT – İnternet Kullanımı", "WIT – " + title)]
+    if nav_header:
+        p.append((nav_header(active, NOW.strftime("%d.%m.%Y %H:%M"), note) if note else
+                  nav_header(active, NOW.strftime("%d.%m.%Y %H:%M"))) + "<main>")
+    else:
+        p.append("<main>")
+    return p
+
+
+def _write(name, p):
+    tmp = os.path.join(OUT_DIR, "." + name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("".join(p))
+    os.replace(tmp, os.path.join(OUT_DIR, name))
+
+
+def cam_page(head, names, tables, dns):
+    """Kamera aglarinin trafigi (site.conf: kamera = ...)."""
+    cams = [ipaddress.ip_network(n, strict=False) for n in wsite.KAMERA]
+
+    def incam(ip):
+        try:
+            a = ipaddress.ip_address(ip)
+        except ValueError:
+            return False
+        return any(a in n for n in cams)
+
+    p = _page_start(head, "Kameralar", "kameralar.html")
+    js_nets = json.dumps([[int(n.network_address), int(n.netmask)] for n in cams])
+    p.append('<h2>Şu an (canlı)</h2><div class="card"><p class="mut" id="kdurum" style="margin-top:0">Yükleniyor…</p>'
+             '<table><thead><tr><th>Kamera</th><th class="n">İndirme</th><th class="n">Yükleme</th><th>Şu an en çok konuştuğu</th></tr></thead>'
+             '<tbody id="kliste"></tbody></table></div>')
+    p.append("""<script>
+var KN=%s;function ipn(s){var a=s.split('.');return ((+a[0]<<24)>>>0)+(+a[1]<<16)+(+a[2]<<8)+(+a[3]);}
+function kam(ip){var v=ipn(ip);return KN.some(function(n){return ((v&n[1])>>>0)===n[0];});}
+function e(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function m(v){return v>=10?v.toFixed(0):v.toFixed(1)}
+function kyukle(){fetch("canli.json?"+Date.now()).then(function(r){return r.json()}).then(function(d){
+ var l=(d.cihazlar||[]).filter(function(c){return kam(c.ip)}),td=0,tu=0,t="";
+ l.forEach(function(c){td+=c.down;tu+=c.up;t+='<tr><td><b>'+e(c.ad)+'</b><br><span class="mut">'+e(c.ip)+'</span></td><td class="n">'+m(c.down)+' Mbps</td><td class="n">'+m(c.up)+' Mbps</td><td class="mut">'+
+  (c.hedef||[]).map(function(x){return e(x.ad)+' ↓'+m(x.down)+' ↑'+m(x.up)}).join('<br>')+'</td></tr>';});
+ document.getElementById("kliste").innerHTML=t||'<tr><td colspan="4" class="mut">Şu an internete veri gönderen/alan kamera yok.</td></tr>';
+ document.getElementById("kdurum").innerHTML=(Date.now()/1000-d.t<40?'● Canlı · '+e(d.saat):'⏳ Ölçüm başlatılıyor…')+' — kameraların toplamı: ↓'+m(td)+' Mbps ↑'+m(tu)+' Mbps';
+}).catch(function(){document.getElementById("kdurum").textContent="Canlı veri alınamadı.";});}
+kyukle();setInterval(kyukle,5000);
+</script>""" % js_nets)
+
+    p.append('<h2>Toplam</h2><div class="grid2">')
+    for title, st, use in tables:
+        cu = {ip: v for ip, v in use.items() if incam(ip)}
+        u = sum(v[0] for v in cu.values())
+        d = sum(v[1] for v in cu.values())
+        p.append('<div class="card"><b>%s</b><div style="font-size:22px;font-weight:800;margin-top:6px">↑ %s yükleme · ↓ %s indirme</div>'
+                 '<span class="mut">%d kamera internete veri gönderdi/aldı</span></div>' % (esc(title), fmt_b(u), fmt_b(d), len(cu)))
+    p.append("</div>")
+
+    today = dict(tables[0][2]) if tables else {}
+    rows = sorted(((ip, v) for ip, v in today.items() if incam(ip)), key=lambda kv: -(kv[1][0] + kv[1][1]))
+    p.append('<h2>Kamera kamera (bugün)</h2><div class="card"><table><tr><th>Kamera</th><th class="n">Yükleme</th><th class="n">İndirme</th></tr>')
+    for ip, (u, d) in rows[:60]:
+        p.append('<tr><td><b>%s</b> <span class="mut">%s</span></td><td class="n">%s</td><td class="n">%s</td></tr>'
+                 % (esc(names.get(ip, ip)), esc(ip if ip in names else ""), fmt_b(u), fmt_b(d)))
+    if not rows:
+        p.append('<tr><td colspan="3" class="mut">Bugün kameralardan internete trafik yok.</td></tr>')
+    p.append("</table></div>")
+
+    st = NOW.replace(hour=0, minute=0)
+    res = {}
+    for _sa, da, ib, _ob in nfdump(st, NOW, "dstip", _filt("src", wsite.KAMERA)):
+        res.setdefault(company(da) or da, [0, 0])[0] += ib
+    for sa, _da, ib, _ob in nfdump(st, NOW, "srcip", _filt("dst", wsite.KAMERA)):
+        res.setdefault(company(sa) or sa, [0, 0])[1] += ib
+    p.append('<h2>Kameralar nereye veri gönderiyor? (bugün)</h2><div class="card"><table><tr><th>Hedef</th><th class="n">Yükleme</th><th class="n">İndirme</th></tr>')
+    for co, (u, d) in sorted(res.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))[:15]:
+        p.append('<tr><td>%s</td><td class="n">%s</td><td class="n">%s</td></tr>' % (esc(co), fmt_b(u), fmt_b(d)))
+    if not res:
+        p.append('<tr><td colspan="3" class="mut">Veri yok.</td></tr>')
+    p.append('</table><p class="mut">Kameralar normalde görüntüyü sadece içerideki kayıt cihazına (NVR) gönderir. İnternete yüksek '
+             '<b>yükleme</b> genelde bulut kaydı ya da telefondan canlı izleme demektir; bilinmeyen bir hedef görürseniz inceleyin.</p></div>')
+    p.append('<p class="mut">Kamera ağları: %s</p></main></body></html>' % esc(", ".join(wsite.KAMERA)))
+    _write("kameralar.html", p)
+
+
+def destek_page(head):
+    """Musteri kurulumunda 'Uzak destek' sekmesi: WIT Destek indirme."""
+    base = "https://github.com/destekwit9-cyber/wit-destek/releases/latest/download/"
+    p = _page_start(head, "Uzak destek", "index.html", "WIT Teknik Destek")
+    p.append('<div class="card"><h2 style="margin-top:0">WIT Destek ile uzaktan yardım alın</h2>'
+             '<p>Programı indirip açın, ekranda çıkan <b>ID</b> ve <b>şifreyi</b> WIT teknisyenine söyleyin. '
+             'Kurulum gerekmez; bağlantıyı yalnızca siz onaylarsınız.</p><div style="display:flex;gap:10px;flex-wrap:wrap;margin:14px 0">')
+    for f, ad in (("WIT-Destek-windows-x86_64.exe", "Windows"), ("WIT-Destek-macos-aarch64.dmg", "Mac (Apple M)"),
+                  ("WIT-Destek-macos-x86_64.dmg", "Mac (Intel)"), ("WIT-Destek-windows-aarch64.exe", "Windows ARM")):
+        p.append('<a href="%s%s" style="background:#f5c400;color:#202124;padding:10px 18px;border-radius:999px;font-weight:700;text-decoration:none">⬇ %s</a>' % (base, f, ad))
+    p.append('</div><p class="mut">WIT Teknik Destek · +90 212 270 20 52 · info@wit.com.tr · '
+             '<a href="https://www.wit.com.tr/uzak-destek.html">www.wit.com.tr/uzak-destek</a></p></div></main></body></html>')
+    _write("destek.html", p)
+
+
 def conn_page(head, names, today_use, bidir, dns):
     p = [head.replace("WIT – İnternet Kullanımı", "WIT – Kim nereye bağlanıyor")]
     if nav_header:
@@ -579,6 +689,10 @@ tr.co td{background:rgba(245,196,0,.14)}
 
     if have_data:
         conn_page(head, names, today_use, bidir, dns)
+        if wsite.KAMERA:
+            cam_page(head, names, tables, dns)
+    if not wsite.DESTEK:
+        destek_page(head)
 
     cache = {"hourly": hourly, "dns2": dict(list(dns.items())[-6000:])}
     with open(CACHE + ".tmp", "w") as f:

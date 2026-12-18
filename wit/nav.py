@@ -11,6 +11,7 @@ PAGES = [
     ("canli.html", "● Canlı", "Şu an internete bağlı cihazlar ve anlık hızları"),
     ("trafik.html", "İnternet kullanımı", "Hangi cihaz ne kadar indirip yüklüyor, hatların doluluğu"),
     ("baglantilar.html", "Bağlantılar", "Hangi cihaz hangi şirkete/hizmete ne kadar veri gönderip aldı"),
+    ("kameralar.html", "Kameralar", "Kamera ağının internet trafiği: hangi kamera ne kadar, nereye veri gönderiyor"),
     ("trafik.html#hiz", "Hız testi", "Sağlayıcının saat saat verdiği gerçek hız"),
     ("cihazlar.html", "Ağdaki cihazlar", "Şu an bağlı olan ve daha önce görülen bütün cihazlar"),
 ]
@@ -53,11 +54,15 @@ def header(active, updated, note="15 dakikada bir yenilenir"):
     tabs = []
     title, desc = "", ""
     for href, name, d in PAGES:
-        if (href == "index.html" and not wsite.DESTEK) or (href.endswith("#hiz") and not wsite.HIZ):
+        if (href.endswith("#hiz") and not wsite.HIZ) or (href == "kameralar.html" and not wsite.KAMERA):
             continue
-        on = href == active
+        if href == "index.html" and not wsite.DESTEK:
+            href = "destek.html"  # musteri kurulumu: WIT Destek indirme sayfasi
+        on = href == active or (href == "destek.html" and active == "index.html")
         if on:
             title, desc = name.lstrip("● "), d
+            if href == "destek.html":
+                desc = "WIT Destek programını indirip WIT teknisyenine bağlanın"
         tabs.append('<a href="%s"%s>%s</a>' % (href, ' class="on"' if on else "", html.escape(name)))
     nm = wsite.NAME
     logo = html.escape(nm).replace("·", "<span>·</span>") if "·" in nm else html.escape(nm)
