@@ -106,9 +106,6 @@ def tw(a, b):
 
 
 def nfdump(start, end, agg, filt, fields="%sa;%da;%ibyt;%obyt"):
-    if agg and fields == "%sa;%da;%ibyt;%obyt":
-        # nfdump 1.7.5+ toplamada sadece toplanan alanin yazilmasina izin veriyor
-        fields = {"srcip": "%sa;%sa;%ibyt;%obyt", "dstip": "%da;%da;%ibyt;%obyt"}.get(agg, fields)
     cmd = ["nfdump", "-R", FLOW_DIR, "-t", tw(start, end), "-q", "-N", "-o", "fmt:" + fields]
     if agg:
         cmd[1:1] = ["-a", "-A", agg]
@@ -117,6 +114,8 @@ def nfdump(start, end, agg, filt, fields="%sa;%da;%ibyt;%obyt"):
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=120).stdout
     except Exception:
         return []
+    if agg in ("srcip", "dstip") and "Can not use print format" in out:
+        return nfdump_agg_default(start, end, agg, filt)
     rows = []
     for line in out.splitlines():
         parts = [p.strip() for p in line.split(";")]
@@ -128,6 +127,26 @@ def nfdump(start, end, agg, filt, fields="%sa;%da;%ibyt;%obyt"):
             pass
     return rows
 
+
+def nfdump_agg_default(start, end, agg, filt):
+    """nfdump 1.7.5+: toplamada ozel bicim yok; varsayilan cikti '%ts %td <ip> %pkt %byt %bps %bpp %fl'."""
+    cmd = ["nfdump", "-R", FLOW_DIR, "-t", tw(start, end), "-q", "-N", "-A", agg, filt]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=120).stdout
+    except Exception:
+        return []
+    rows = []
+    for line in out.splitlines():
+        t = line.split()
+        if len(t) < 9:
+            continue
+        try:
+            ip, byt = t[3], int(float(t[5]))
+            ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        rows.append((ip, ip, byt, 0))
+    return rows
 
 def lan_filter(side):
     nets_ = " or ".join("%s net %s" % (side, n) for n in LAN_NETS)
