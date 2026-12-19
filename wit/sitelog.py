@@ -95,11 +95,11 @@ def load_day(d):
     try:
         j = json.load(open(day_file(d)))
     except Exception:
-        return {}, {}, {}
+        return {}, {}, {}, []
     agg = {}
     for r in j.get("rows", []):
         agg[(r[0], r[1])] = r[2:]
-    return agg, j.get("names", {}), j.get("ev", {})
+    return agg, j.get("names", {}), j.get("ev", {}), j.get("vis", [])
 
 
 # ---------------------------------------------------------------- dinleyici
@@ -111,8 +111,20 @@ def listen():
     s.settimeout(1.0)
     sess = {}  # sid -> [site, app, cat, sent, rcvd, seen]
     today = dt.date.today().isoformat()
-    agg, names, ev = load_day(today)
-    last_ev = {}  # (ip, site) -> [up, down, n, first, last, hours, cat, app]
+    agg, names, ev, vis = load_day(today)
+    vis = [v for v in vis if len(v) < 7]  # onceki calismanin acik ziyaret anlik goruntuleri atilir
+    last_ev = {}
+    vis_open = {}  # (ip, site) -> [baslangic, son, bayt]
+    GAP = 300  # 5 dk'dan uzun ara: yeni ziyaret
+
+    def hm_of(ts):
+        return time.strftime("%H:%M", time.localtime(ts))
+
+    def close_visit(k, v):
+        if v[2] >= 20000 or v[1] - v[0] >= 30:
+            vis.append([k[0], hm_of(v[0]), hm_of(v[1]), k[1], v[2], int(v[1] - v[0])])
+            if len(vis) > 20000:
+                del vis[:len(vis) - 20000]  # (ip, site) -> [up, down, n, first, last, hours, cat, app]
     last_flush = time.time()
     seen_ips = set(ip for ip, _ in agg)
     print("dinleniyor udp/%d" % PORT, flush=True)
@@ -155,9 +167,14 @@ def listen():
                     o[0] += r[0]; o[1] += r[1]; o[2] += r[2]; o[5] |= r[5]
                     del agg[(ip, site)]
         rows = [[ip, site] + r for (ip, site), r in agg.items()]
+        nowt = time.time()
+        for k in [k for k, v in vis_open.items() if v[1] < nowt - GAP]:
+            close_visit(k, vis_open.pop(k))
+        snap = vis + [[k[0], hm_of(v[0]), hm_of(v[1]), k[1], v[2], int(v[1] - v[0]), 1] for k, v in vis_open.items()
+                      if v[2] >= 20000 or v[1] - v[0] >= 30]
         tmp = day_file(today) + ".tmp"
         with open(tmp, "w") as f:
-            json.dump({"rows": rows, "names": names, "ev": ev}, f, ensure_ascii=False, separators=(",", ":"))
+            json.dump({"rows": rows, "names": names, "ev": ev, "vis": snap}, f, ensure_ascii=False, separators=(",", ":"))
         os.replace(tmp, day_file(today))
         cut = (dt.date.today() - dt.timedelta(days=wsite.SITE_GUN)).isoformat()
         for fn in os.listdir(DATA):
@@ -219,6 +236,23 @@ def listen():
                     t = dt.datetime.now()
                     if up or down or new:
                         add(src, site, e[2], e[1], up, down, t.strftime("%H:%M"), t.hour, new)
+                    if not site.startswith("ip:") and site != "?":
+                        try:
+                            dur = int(kv.get("duration", 0) or 0)
+                        except ValueError:
+                            dur = 0
+                        midnight = time.mktime(t.replace(hour=0, minute=0, second=0, microsecond=0).timetuple())
+                        s0 = max(now - dur, midnight)
+                        k = (src, site)
+                        v = vis_open.get(k)
+                        if v and s0 <= v[1] + GAP:
+                            v[0] = min(v[0], s0)
+                            v[1] = max(v[1], now)
+                            v[2] += up + down
+                        else:
+                            if v:
+                                close_visit(k, v)
+                            vis_open[k] = [s0, now, up + down]
                     if kv.get("action") in FINAL:
                         sess.pop(sid, None)
         if now - last_flush >= 60:
@@ -228,7 +262,8 @@ def listen():
             except Exception as ex:
                 print("yazma hatasi:", ex, flush=True)
             if d != today:  # gun degisti
-                today, agg, ev = d, {}, {}
+                today, agg, ev, vis = d, {}, {}, []
+                vis_open.clear()
                 last_ev.clear()
             for k in [k for k, v in sess.items() if now - v[5] > 1800]:
                 del sess[k]
@@ -285,7 +320,7 @@ def pages():
     td = dt.date.today()
     days = {(td - dt.timedelta(days=i)).isoformat(): load_day((td - dt.timedelta(days=i)).isoformat())
             for i in range(wsite.SITE_GUN)}
-    for _a, nm, _e in days.values():
+    for _a, nm, _e, _v in days.values():
         for k, v in nm.items():
             names.setdefault(k, v)
     comp_cache = {}
@@ -329,7 +364,7 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
         multi = len(dlist) > 1
         dev_site = {}   # ip -> site -> [up, down, n, first, last, hours, cat, app, daycount]
         for d in dlist:
-            agg = days.get(d, ({}, {}, {}))[0]
+            agg = days.get(d, ({}, {}, {}, []))[0]
             dd = d[8:10] + "." + d[5:7]
             for (ip, site), r in agg.items():
                 x = dev_site.setdefault(ip, {}).get(site)
@@ -397,7 +432,7 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
                 p.append("</table>")
                 evs = []
                 for d in dlist:
-                    for hm, site in days.get(d, ({}, {}, {}))[2].get(ip, []):
+                    for hm, site in days.get(d, ({}, {}, {}, []))[2].get(ip, []):
                         evs.append((d, hm, site))
                 if evs:
                     evs = evs[-150:][::-1]
@@ -411,6 +446,49 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
                  'açılan sayfalar, aramalar ve içerik görülmez ve kaydedilmez. Adı görülemeyen bağlantılar IP adresinin sahibi şirketle gösterilir. '
                  'Kayıtlar %d gün saklanır. Çalışanların bu izlemeden haberdar edilmesi (KVKK) işverenin sorumluluğundadır.</p></main></body></html>'
                  % wsite.SITE_GUN)
+        tmp = os.path.join(OUT_DIR, "." + fname + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("".join(p))
+        os.replace(tmp, os.path.join(OUT_DIR, fname))
+
+    # ---- Ziyaretler: kim hangi siteye ne zaman girdi, ne kadar kaldi
+    vspecs = [("ziyaretler.html", specs[0][1], specs[0][2]), ("ziyaretler-dun.html", specs[1][1], specs[1][2]),
+              ("ziyaretler-7.html", specs[2][1], specs[2][2])]
+    for fname, title, dlist in vspecs:
+        rows = []
+        for d in dlist:
+            agg, _n, _e, vis = days.get(d, ({}, {}, {}, []))
+            for v in vis:
+                cat = (agg.get((v[0], v[3])) or [""] * 8)[6]
+                rows.append((d, v, cat))
+        rows.sort(key=lambda x: (x[0], x[1][1], x[1][2]), reverse=True)
+        p = [css.replace("WIT – Siteler", "WIT – Ziyaretler"),
+             nav_header("ziyaretler.html", upd, "5 dakikada bir yenilenir"), "<main>"]
+        p.append('<div class="per">%s</div>' % "".join(
+            '<a href="%s"%s>%s</a>' % (f, ' class="on"' if f == fname else "", esc(t)) for f, t, _ in vspecs))
+        p.append('<div class="card"><input class="q" placeholder="Cihaz adı, IP veya site ara… (ör. instagram, 192.168.2.62)" '
+                 'oninput="var q=this.value.toLowerCase();document.querySelectorAll(\'tr.zv\').forEach(function(e){e.style.display=e.dataset.k.indexOf(q)<0?\'none\':\'\'})">')
+        if not rows:
+            p.append('<p class="mut">Bu dönem için henüz ziyaret kaydı yok.</p>')
+        else:
+            p.append('<table><tr><th>Cihaz</th><th>Site</th><th>Tarih</th><th>Giriş – çıkış</th><th class="n">Kaldığı süre</th><th class="n">Veri</th></tr>')
+            for d, v, cat in rows[:4000]:
+                ip, st, en, site, byt, secs = v[:6]
+                still = len(v) > 6
+                m = int(round(secs / 60.0))
+                dur = "1 dk'dan az" if secs < 60 else ("%d dk" % m if m < 60 else "%d sa %d dk" % (m // 60, m % 60))
+                nm = names.get(ip, "")
+                p.append('<tr class="zv" data-k="%s"><td>%s</td><td><b>%s</b>%s</td><td class="mut">%s</td><td>%s – %s</td><td class="n"><b>%s</b></td><td class="n">%s</td></tr>'
+                         % (esc((nm + " " + ip + " " + site).lower()),
+                            ("<b>%s</b> <span class='mut'>(%s)</span>" % (esc(nm), esc(ip))) if nm else "<b>%s</b>" % esc(ip),
+                            esc(site), (' <span class="tag">%s</span>' % esc(cat)) if cat else "",
+                            d[8:10] + "." + d[5:7] + "." + d[:4], esc(st), "<i>hâlâ açık</i>" if still else esc(en), dur, fmt_b(byt)))
+            p.append("</table>")
+            if len(rows) > 4000:
+                p.append('<p class="mut">En yeni 4000 ziyaret gösteriliyor (toplam %d).</p>' % len(rows))
+        p.append('</div><p class="mut">Bir ziyaret: aynı cihazın aynı siteyle aralıksız bağlantısı; 5 dakikadan uzun ara verilirse yeni ziyaret sayılır. '
+                 '"Kaldığı süre" bağlantının açık kaldığı süredir; arka planda açık bırakılan sekme ya da uygulama da süreye dahildir. '
+                 'Çok kısa ve küçük bağlantılar (30 sn ve 20 KB altı) listelenmez. Şifreli bağlantılarda yalnızca sitenin adı görülür; açılan sayfalar ve içerik kaydedilmez.</p></main></body></html>')
         tmp = os.path.join(OUT_DIR, "." + fname + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             f.write("".join(p))
