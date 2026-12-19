@@ -18,7 +18,7 @@ systemctl disable --now nfdump.service 2>/dev/null || true
 
 mkdir -p /opt/wit-report /etc/wit-report /var/lib/wit-report /var/lib/wit-flow
 install -d -m 700 /var/lib/wit-backup
-for f in wsite.py nav.py flow.py canli.py fgt.py notify.py speed.py web.py; do
+for f in wsite.py nav.py flow.py canli.py fgt.py notify.py speed.py web.py sitelog.py; do
   curl -fsSL "$BASE/$f" -o "/opt/wit-report/$f"
 done
 chmod 755 /opt/wit-report/*.py
@@ -175,6 +175,47 @@ EOF
   HIZ=1
 fi
 
+if grep -qiE '^siteler *= *evet' "$SC"; then
+  echo "== Siteler (FortiGate syslogd2 -> udp/514) =="
+  install -d -m 700 /var/lib/wit-site
+  cat > /etc/systemd/system/wit-site.service <<'EOF'
+[Unit]
+Description=WIT siteler: FortiGate syslog dinleyici (udp/514)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/wit-report/sitelog.py
+Restart=always
+RestartSec=5
+Nice=5
+MemoryMax=300M
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  cat > /etc/systemd/system/wit-site-sayfa.service <<'EOF'
+[Unit]
+Description=WIT siteler sayfalari
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/bin/python3 /opt/wit-report/sitelog.py --sayfa
+EOF
+  cat > /etc/systemd/system/wit-site-sayfa.timer <<'EOF'
+[Unit]
+Description=WIT siteler sayfalari 5 dakikada bir
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+  SITE=1
+fi
+
 systemctl daemon-reload
 if [ ! -s /etc/wit-report/web.conf ]; then
   echo
@@ -188,8 +229,14 @@ if [ -n "$HIZ" ]; then
   systemctl enable --now wit-speed.timer wit-speed-now.path >/dev/null
   echo "Ilk hiz testi..."; /usr/bin/python3 /opt/wit-report/speed.py --hepsi || true
 fi
+if [ -n "$SITE" ]; then
+  systemctl enable wit-site.service wit-site-sayfa.timer >/dev/null
+  systemctl restart wit-site.service
+  systemctl start wit-site-sayfa.timer
+fi
 /usr/bin/python3 /opt/wit-report/fgt.py || true
 /usr/bin/python3 /opt/wit-report/flow.py || true
+[ -n "$SITE" ] && { /usr/bin/python3 /opt/wit-report/sitelog.py --sayfa || true; }
 
 IP=$(hostname -I | awk '{print $1}')
 echo

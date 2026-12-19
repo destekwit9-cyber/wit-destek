@@ -8,6 +8,8 @@ Ornek site.conf:
     hat: Ana hat = x2 | 192.168.2.0/24, 10.10.10.0/24, 10.10.50.0/24 | 100/100
     hiz_testi = hayir
     kamera = 11.11.11.0/24          (Kameralar sekmesi icin kamera aglari)
+    siteler = evet                  (Siteler sekmesi: FortiGate syslogd2 -> bu makine udp/514)
+    site_gun = 7                    (siteler kac gun saklansin)
 (son kisim istege bagli: paket hizi indirme/yukleme Mbps; hiz testi yoksa "hat doldu" uyarisi bunu kullanir)
 """
 CONF = "/etc/wit-report/site.conf"
@@ -18,12 +20,15 @@ DESTEK = True
 HIZ = True
 CAP = {}
 KAMERA = []
+SITE = False
+SITE_GUN = 7
+SYSLOG_PORT = 514
 LINES = {"TurkNet": ["192.168.2.0/24", "10.50.50.0/24"], "Türk Telekom": ["10.10.58.0/24"]}
 WAN = {"wan1": "Türk Telekom", "ppp1": "Türk Telekom", "wan2": "TurkNet"}
 
 
 def _load():
-    global NAME, URL, DESTEK, LINES, WAN, HIZ, KAMERA
+    global NAME, URL, DESTEK, LINES, WAN, HIZ, KAMERA, SITE, SITE_GUN, SYSLOG_PORT
     try:
         raw = open(CONF, encoding="utf-8").read().splitlines()
     except OSError:
@@ -43,6 +48,16 @@ def _load():
             DESTEK = v.lower() in ("evet", "1", "true", "yes")
         elif kl == "kamera":
             KAMERA = [n.strip() for n in v.split(",") if n.strip()]
+        elif kl == "siteler":
+            SITE = v.lower() in ("evet", "1", "true", "yes")
+        elif kl in ("site_gun", "syslog_port"):
+            try:
+                if kl == "site_gun":
+                    SITE_GUN = max(1, int(v))
+                else:
+                    SYSLOG_PORT = int(v)
+            except ValueError:
+                pass
         elif kl == "hiz_testi":
             HIZ = v.lower() in ("evet", "1", "true", "yes")
         elif kl.startswith("hat:"):

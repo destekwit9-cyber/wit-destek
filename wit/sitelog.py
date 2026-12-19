@@ -1,0 +1,424 @@
+#!/usr/bin/env python3
+"""WIT Siteler: hangi cihaz hangi siteyi / uygulamayi kullandi.
+
+FortiGate ikinci syslog cikisi (config log syslogd2) bu makineye UDP ile gonderir.
+- utm app-ctrl / webfilter kayitlari: oturum numarasi -> site adi (SNI, sifre cozulmez), uygulama, kategori
+- traffic forward kayitlari: oturum numarasi -> gonderilen/alinan bayt
+Gunluk ozetler: /var/lib/wit-site/gun-YYYY-MM-DD.json (site.conf: site_gun = 7 gun saklanir)
+
+  sitelog.py           -> dinleyici (wit-site.service)
+  sitelog.py --sayfa   -> siteler.html, siteler-dun.html, siteler-7.html (wit-site-sayfa.timer)
+"""
+import datetime as dt
+import html
+import ipaddress
+import json
+import os
+import re
+import socket
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import wsite  # noqa: E402
+
+DATA = os.environ.get("WIT_SITE_DIR", "/var/lib/wit-site")
+OUT_DIR = os.environ.get("WIT_OUT_DIR", "/var/lib/wit-report")
+PORT = int(os.environ.get("WIT_SYSLOG_PORT", wsite.SYSLOG_PORT))
+
+KV = re.compile(r'(\w+)=("([^"]*)"|\S+)')
+GENERIC = {"SSL", "HTTPS.BROWSER", "HTTP.BROWSER", "QUIC", "TCP", "UDP", "HTTP", "HTTPS", "DNS", "SSL_TLSv1.3",
+           "SSL_TLSv1.2", "HTTP2", "Web.Client", ""}
+FINAL = {"close", "timeout", "server-rst", "client-rst", "deny", "ip-conn"}
+SLD = {"com.tr", "net.tr", "org.tr", "gov.tr", "edu.tr", "k12.tr", "bel.tr", "gen.tr", "av.tr", "web.tr", "tv.tr",
+       "biz.tr", "info.tr", "co.uk", "org.uk", "ac.uk", "com.au", "co.jp", "com.br", "co.za", "com.cn", "co.in"}
+ALIAS = {
+    "googlevideo.com": "youtube.com", "ytimg.com": "youtube.com", "youtu.be": "youtube.com", "ggpht.com": "youtube.com",
+    "youtube-nocookie.com": "youtube.com", "cdninstagram.com": "instagram.com", "fbcdn.net": "facebook.com",
+    "fbsbx.com": "facebook.com", "whatsapp.net": "whatsapp.com", "nflxvideo.net": "netflix.com",
+    "nflxso.net": "netflix.com", "nflxext.com": "netflix.com", "tiktokcdn.com": "tiktok.com", "tiktokv.com": "tiktok.com",
+    "tiktokcdn-eu.com": "tiktok.com", "ttwstatic.com": "tiktok.com", "byteoversea.com": "tiktok.com",
+    "twimg.com": "x.com", "twitter.com": "x.com", "t.co": "x.com", "scdn.co": "spotify.com", "spotifycdn.com": "spotify.com",
+    "1drv.com": "onedrive.com", "live.net": "onedrive.com", "gstatic.com": "google.com", "googleapis.com": "google.com",
+    "googleusercontent.com": "google.com", "gvt1.com": "google.com", "gvt2.com": "google.com", "doubleclick.net": "google.com (reklam)",
+    "googlesyndication.com": "google.com (reklam)", "teams.microsoft.com": "teams", "skype.com": "teams",
+    "icloud-content.com": "icloud.com", "aaplimg.com": "apple.com", "mzstatic.com": "apple.com", "cdn-apple.com": "apple.com",
+}
+CAT_TR = {
+    "Social.Media": "Sosyal medya", "Video/Audio": "Video / müzik", "Collaboration": "İş birliği", "Business": "İş",
+    "Cloud.IT": "Bulut hizmeti", "Storage.Backup": "Depolama / yedek", "Web.Client": "Web", "Network.Service": "Ağ servisi",
+    "Remote.Access": "Uzaktan erişim", "Email": "E-posta", "Game": "Oyun", "P2P": "P2P (dosya paylaşımı)",
+    "Update": "Güncelleme", "General.Interest": "Genel", "Mobile": "Mobil", "Proxy": "Proxy / VPN", "VoIP": "Görüşme",
+    "Industrial": "Endüstriyel", "Operational.Technology": "Endüstriyel", "unknown": "",
+}
+
+
+def esc(x):
+    return html.escape(str(x if x is not None else ""))
+
+
+def base_domain(h):
+    h = (h or "").strip().lower().rstrip(".")
+    if not h or "." not in h:
+        return ""
+    h = h.split(":")[0]
+    try:
+        ipaddress.ip_address(h)
+        return ""
+    except ValueError:
+        pass
+    if h in ALIAS:
+        return ALIAS[h]
+    p = h.split(".")
+    n = 3 if ".".join(p[-2:]) in SLD and len(p) >= 3 else 2
+    b = ".".join(p[-n:])
+    return ALIAS.get(b, b)
+
+
+LAN = [ipaddress.ip_network(n, strict=False) for v in wsite.LINES.values() for n in v]
+CAM = [ipaddress.ip_network(n, strict=False) for n in wsite.KAMERA]
+
+
+def lan_ip(ip):
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(a in n for n in LAN) and not any(a in n for n in CAM)
+
+
+def day_file(d):
+    return os.path.join(DATA, "gun-%s.json" % d)
+
+
+def load_day(d):
+    try:
+        j = json.load(open(day_file(d)))
+    except Exception:
+        return {}, {}, {}
+    agg = {}
+    for r in j.get("rows", []):
+        agg[(r[0], r[1])] = r[2:]
+    return agg, j.get("names", {}), j.get("ev", {})
+
+
+# ---------------------------------------------------------------- dinleyici
+def listen():
+    os.makedirs(DATA, exist_ok=True)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
+    s.bind(("", PORT))
+    s.settimeout(1.0)
+    sess = {}  # sid -> [site, app, cat, sent, rcvd, seen]
+    today = dt.date.today().isoformat()
+    agg, names, ev = load_day(today)
+    last_ev = {}  # (ip, site) -> [up, down, n, first, last, hours, cat, app]
+    last_flush = time.time()
+    seen_ips = set(ip for ip, _ in agg)
+    print("dinleniyor udp/%d" % PORT, flush=True)
+
+    def add(ip, site, cat, app, up, down, hm, hour, new):
+        r = agg.get((ip, site))
+        if r is None:
+            r = agg[(ip, site)] = [0, 0, 0, hm, hm, 0, cat, app]
+        r[0] += up
+        r[1] += down
+        r[2] += 1 if new else 0
+        r[4] = hm
+        r[5] |= 1 << hour
+        if cat and not r[6]:
+            r[6] = cat
+        if app and not r[7]:
+            r[7] = app
+        if new and not site.startswith("ip:") and site != "?":
+            k = (ip, site)
+            t0 = time.time()
+            if t0 - last_ev.get(k, 0) > 600:  # ayni siteye 10 dk icinde tekrar girisler tek satir
+                lst = ev.setdefault(ip, [])
+                lst.append([hm, site])
+                if len(lst) > 300:
+                    del lst[:len(lst) - 300]
+            last_ev[k] = t0
+
+    def flush():
+        # cihaz basina en cok 250 site; kalan "(diger)" altinda toplanir
+        per = {}
+        for (ip, site), r in agg.items():
+            per.setdefault(ip, []).append((site, r))
+        for ip, lst in per.items():
+            if len(lst) > 250:
+                lst.sort(key=lambda x: -(x[1][0] + x[1][1]))
+                o = agg.setdefault((ip, "(diğer)"), [0, 0, 0, "", "", 0, "", ""])
+                for site, r in lst[250:]:
+                    if site == "(diğer)":
+                        continue
+                    o[0] += r[0]; o[1] += r[1]; o[2] += r[2]; o[5] |= r[5]
+                    del agg[(ip, site)]
+        rows = [[ip, site] + r for (ip, site), r in agg.items()]
+        tmp = day_file(today) + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"rows": rows, "names": names, "ev": ev}, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, day_file(today))
+        cut = (dt.date.today() - dt.timedelta(days=wsite.SITE_GUN)).isoformat()
+        for fn in os.listdir(DATA):
+            if fn.startswith("gun-") and fn[4:14] < cut:
+                os.remove(os.path.join(DATA, fn))
+
+    while True:
+        try:
+            data = s.recv(16384)
+        except socket.timeout:
+            data = None
+        except OSError:
+            continue
+        now = time.time()
+        if data and (b'type="traffic"' in data or b'subtype="app-ctrl"' in data or b'subtype="webfilter"' in data):
+            try:
+                kv = {m.group(1): (m.group(3) if m.group(3) is not None else m.group(2))
+                      for m in KV.finditer(data.decode("utf-8", "replace"))}
+            except Exception:
+                kv = {}
+            sid = kv.get("sessionid")
+            src = kv.get("srcip", "")
+            if sid and lan_ip(src) and kv.get("dstintf") in wsite.WAN:
+                e = sess.get(sid)
+                if e is None:
+                    e = sess[sid] = ["", "", "", None, None, now]
+                e[5] = now
+                host = kv.get("hostname", "")
+                if host and not e[0]:
+                    e[0] = base_domain(host)
+                app = kv.get("app", "")
+                if app and app not in GENERIC and not e[1]:
+                    e[1] = app
+                cat = kv.get("catdesc") or ("" if app in GENERIC else CAT_TR.get(kv.get("appcat", ""), kv.get("appcat", "")))
+                if cat and not e[2]:
+                    e[2] = cat
+                if kv.get("srcname") and src not in names:
+                    names[src] = kv["srcname"]
+                if kv.get("type") == "traffic":
+                    try:
+                        sb, rb = int(kv.get("sentbyte", 0)), int(kv.get("rcvdbyte", 0))
+                    except ValueError:
+                        sb = rb = 0
+                    new = e[3] is None
+                    if new:
+                        if "sentdelta" in kv:
+                            up, down = int(kv.get("sentdelta", 0) or 0), int(kv.get("rcvddelta", 0) or 0)
+                        else:
+                            up, down = sb, rb
+                    else:
+                        up, down = sb - e[3], rb - e[4]
+                        if up < 0 or down < 0:
+                            up, down = sb, rb
+                    e[3], e[4] = sb, rb
+                    site = e[0] or e[1]
+                    if not site:
+                        dip = kv.get("dstip", "")
+                        site = "ip:" + ".".join(dip.split(".")[:3]) + ".0" if dip.count(".") == 3 else "?"
+                    t = dt.datetime.now()
+                    if up or down or new:
+                        add(src, site, e[2], e[1], up, down, t.strftime("%H:%M"), t.hour, new)
+                    if kv.get("action") in FINAL:
+                        sess.pop(sid, None)
+        if now - last_flush >= 60:
+            d = dt.date.today().isoformat()
+            try:
+                flush()
+            except Exception as ex:
+                print("yazma hatasi:", ex, flush=True)
+            if d != today:  # gun degisti
+                today, agg, ev = d, {}, {}
+                last_ev.clear()
+            for k in [k for k, v in sess.items() if now - v[5] > 1800]:
+                del sess[k]
+            last_flush = now
+
+
+# ---------------------------------------------------------------- sayfa
+def fmt_b(b):
+    for u in ("B", "KB", "MB", "GB", "TB"):
+        if b < 1024 or u == "TB":
+            return ("%.0f %s" if u in ("B", "KB") else "%.1f %s") % (b, u)
+        b /= 1024.0
+
+
+def hours_txt(mask):
+    hs = [h for h in range(24) if mask >> h & 1]
+    if not hs:
+        return ""
+    out, a = [], hs[0]
+    prev = a
+    for h in hs[1:] + [None]:
+        if h is not None and h == prev + 1:
+            prev = h
+            continue
+        out.append("%02d–%02d" % (a, prev + 1))
+        if h is not None:
+            a = prev = h
+    return ", ".join(out)
+
+
+def pages():
+    try:
+        import flow
+        company = flow.company
+        head = flow.HEAD if hasattr(flow, "HEAD") else None
+    except Exception:
+        flow, company, head = None, (lambda ip: None), None
+    from nav import header as nav_header
+    names = {}
+    try:
+        names.update(json.load(open(os.path.join(OUT_DIR, "dhcp.json"))))
+    except Exception:
+        pass
+    try:
+        for ln in open("/etc/wit-report/cihazlar.conf", encoding="utf-8"):
+            ln = ln.split("#", 1)[0]
+            if "=" in ln:
+                k, v = [x.strip() for x in ln.split("=", 1)]
+                if k.count(".") == 3 and v:
+                    names[k] = v
+    except OSError:
+        pass
+
+    td = dt.date.today()
+    days = {(td - dt.timedelta(days=i)).isoformat(): load_day((td - dt.timedelta(days=i)).isoformat())
+            for i in range(wsite.SITE_GUN)}
+    for _a, nm, _e in days.values():
+        for k, v in nm.items():
+            names.setdefault(k, v)
+    comp_cache = {}
+
+    def label(site):
+        if site.startswith("ip:"):
+            ip = site[3:]
+            if ip not in comp_cache:
+                try:
+                    comp_cache[ip] = company(ip) or ""
+                except Exception:
+                    comp_cache[ip] = ""
+            c = comp_cache[ip]
+            return (c + " " if c else "") + "(" + ip[:-1] + "x)", True
+        return site, False
+
+    def dev(ip):
+        n = names.get(ip)
+        return ("<b>%s</b> <span class='mut'>%s</span>" % (esc(n), esc(ip))) if n else "<b>%s</b>" % esc(ip)
+
+    css = """<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="300"><title>WIT – Siteler</title><style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#202124;--mut:#6b6f76;--line:#e3e5e8;--y:#f5c400}
+@media(prefers-color-scheme:dark){:root{--bg:#141517;--card:#1e1f22;--ink:#e8e9eb;--mut:#9a9da3;--line:#2c2e32}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:1180px;margin:0 auto;padding:20px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+h2{font-size:17px;margin:22px 0 10px}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:600}td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.mut{color:var(--mut);font-size:13px}
+.bar{height:8px;border-radius:4px;background:var(--y);display:inline-block;vertical-align:middle}
+.tag{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--mut);white-space:nowrap}
+details{border-bottom:1px solid var(--line);padding:6px 0}details summary{cursor:pointer;padding:4px 0}details table{margin:6px 0 10px}
+.per{display:flex;gap:8px;margin:4px 0 14px;flex-wrap:wrap}.per a{padding:7px 14px;border-radius:999px;border:1px solid var(--line);text-decoration:none;color:var(--ink);font-weight:600;background:var(--card)}
+.per a.on{background:#202124;color:#fff;border-color:#202124}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:800px){.grid2{grid-template-columns:1fr}}
+input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font-size:15px;background:var(--card);color:var(--ink);margin-bottom:10px}
+</style></head><body>"""
+    upd = dt.datetime.now().strftime("%d.%m.%Y %H:%M")
+    yest = (td - dt.timedelta(days=1)).isoformat()
+    specs = [("siteler.html", "Bugün (%s)" % td.strftime("%d.%m"), [td.isoformat()]), ("siteler-dun.html", "Dün (%s.%s)" % (yest[8:10], yest[5:7]), [yest]),
+             ("siteler-7.html", "Son %d gün (%s–%s)" % (wsite.SITE_GUN, (td - dt.timedelta(days=wsite.SITE_GUN - 1)).strftime("%d.%m"), td.strftime("%d.%m")), sorted(days))]
+    for fname, title, dlist in specs:
+        multi = len(dlist) > 1
+        dev_site = {}   # ip -> site -> [up, down, n, first, last, hours, cat, app, daycount]
+        for d in dlist:
+            agg = days.get(d, ({}, {}, {}))[0]
+            dd = d[8:10] + "." + d[5:7]
+            for (ip, site), r in agg.items():
+                x = dev_site.setdefault(ip, {}).get(site)
+                if x is None:
+                    dev_site[ip][site] = list(r) + [1, (dd + " " + r[3]) if r[3] else dd, (dd + " " + r[4]) if r[4] else dd, [dd]]
+                else:
+                    x[0] += r[0]; x[1] += r[1]; x[2] += r[2]; x[5] |= r[5]; x[8] += 1
+                    x[6] = x[6] or r[6]; x[7] = x[7] or r[7]
+                    x[10] = (dd + " " + r[4]) if r[4] else dd
+                    x[11].append(dd)
+        site_tot, cat_tot, dev_tot = {}, {}, {}
+        for ip, ss in dev_site.items():
+            for site, r in ss.items():
+                t = site_tot.setdefault(site, [0, 0, set(), r[6], r[7]])
+                t[0] += r[0]; t[1] += r[1]; t[2].add(ip)
+                t[3] = t[3] or r[6]; t[4] = t[4] or r[7]
+                c = r[6] or "Diğer / bilinmiyor"
+                cat_tot[c] = cat_tot.get(c, 0) + r[0] + r[1]
+                dt_ = dev_tot.setdefault(ip, [0, 0])
+                dt_[0] += r[0]; dt_[1] += r[1]
+
+        p = [css, nav_header("siteler.html", upd, "5 dakikada bir yenilenir"), "<main>"]
+        p.append('<div class="per">%s</div>' % "".join(
+            '<a href="%s"%s>%s</a>' % (f, ' class="on"' if f == fname else "", esc(t)) for f, t, _ in specs))
+        if not dev_site:
+            p.append('<div class="card">Bu dönem için henüz kayıt yok. Veriler FortiGate kayıtları geldikçe birkaç dakika içinde görünür.</div>')
+        else:
+            tot = sum(cat_tot.values()) or 1
+            p.append('<div class="grid2"><div class="card"><b>Kategoriler</b><table>')
+            for c, b in sorted(cat_tot.items(), key=lambda kv: -kv[1])[:10]:
+                pct = 100.0 * b / tot
+                p.append('<tr><td>%s</td><td class="n">%s</td><td style="width:150px"><span class="bar" style="width:%dpx"></span> %%%.0f</td></tr>'
+                         % (esc(c), fmt_b(b), max(2, int(pct * 1.2)), pct))
+            p.append('</table></div><div class="card"><b>En çok kullanan cihazlar</b><table>')
+            for ip, (u, d) in sorted(dev_tot.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))[:10]:
+                p.append('<tr><td>%s</td><td class="n">↓ %s</td><td class="n">↑ %s</td></tr>' % (dev(ip), fmt_b(d), fmt_b(u)))
+            p.append('</table></div></div>')
+
+            p.append('<h2>En çok kullanılan siteler ve uygulamalar</h2><div class="card">'
+                     '<p class="mut" style="margin-top:0">Bir siteye tıklayınca onu kullanan cihazlar açılır.</p>')
+            for k, (site, (u, d, ips, cat, app)) in enumerate(sorted(site_tot.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))[:40]):
+                lb, isip = label(site)
+                tags = "".join(' <span class="tag">%s</span>' % esc(x) for x in (app if app and app.lower() not in site.lower() else "", cat) if x)
+                p.append('<details><summary><b>%s</b>%s — ↓ %s · ↑ %s · %d cihaz</summary><table><tr><th>Cihaz</th><th>%s</th><th class="n">İndirme</th><th class="n">Yükleme</th></tr>'
+                         % (esc(lb), tags, fmt_b(d), fmt_b(u), len(ips), "İlk → son giriş (günler)" if multi else "İlk–son giriş · saatler"))
+                rows = sorted(((ip, dev_site[ip][site]) for ip in ips), key=lambda x: -(x[1][0] + x[1][1]))[:15]
+                for ip, r in rows:
+                    p.append('<tr><td>%s</td><td class="mut">%s</td><td class="n">%s</td><td class="n">%s</td></tr>'
+                             % (dev(ip), esc(("%s → %s (%s)" % (r[9], r[10], ", ".join(r[11]))) if multi else "%s–%s · saat %s" % (r[3], r[4], hours_txt(r[5]))), fmt_b(r[1]), fmt_b(r[0])))
+                p.append("</table></details>")
+            p.append("</div>")
+
+            p.append('<h2>Cihaz cihaz</h2><div class="card"><input class="q" placeholder="Cihaz adı veya IP ara…" '
+                     'oninput="var q=this.value.toLowerCase();document.querySelectorAll(\'.dv\').forEach(function(e){e.style.display=e.dataset.k.indexOf(q)<0?\'none\':\'\'})">')
+            for ip, (u, d) in sorted(dev_tot.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))[:80]:
+                ss = sorted(dev_site[ip].items(), key=lambda kv: -(kv[1][0] + kv[1][1]))
+                p.append('<details class="dv" data-k="%s"><summary>%s — ↓ %s · ↑ %s · %d site</summary><table><tr><th>Site / uygulama</th><th>Kategori</th><th>%s</th><th class="n">İndirme</th><th class="n">Yükleme</th></tr>'
+                         % (esc((names.get(ip, "") + " " + ip).lower()), dev(ip), fmt_b(d), fmt_b(u), len(ss), "İlk → son giriş (günler)" if multi else "İlk–son giriş · saatler"))
+                for site, r in ss[:25]:
+                    lb, _ = label(site)
+                    when = ("%s → %s (%s)" % (r[9], r[10], ", ".join(r[11]))) if multi else ("%s–%s · saat %s" % (r[3], r[4], hours_txt(r[5])) if r[3] else "")
+                    p.append('<tr><td>%s%s</td><td class="mut">%s</td><td class="mut">%s</td><td class="n">%s</td><td class="n">%s</td></tr>'
+                             % (esc(lb), (' <span class="tag">%s</span>' % esc(r[7])) if r[7] and r[7].lower() not in site.lower() else "",
+                                esc(r[6]), esc(when), fmt_b(r[1]), fmt_b(r[0])))
+                p.append("</table>")
+                evs = []
+                for d in dlist:
+                    for hm, site in days.get(d, ({}, {}, {}))[2].get(ip, []):
+                        evs.append((d, hm, site))
+                if evs:
+                    evs = evs[-150:][::-1]
+                    p.append('<details style="border:0"><summary class="mut">⏱ Zaman akışı: hangi saatte hangi siteye girdi (son %d giriş)</summary><table><tr><th>Tarih</th><th>Saat</th><th>Site</th></tr>' % len(evs))
+                    for d, hm, site in evs:
+                        p.append('<tr><td class="mut">%s</td><td>%s</td><td>%s</td></tr>' % (d[8:10] + "." + d[5:7] + "." + d[:4], esc(hm), esc(site)))
+                    p.append("</table></details>")
+                p.append("</details>")
+            p.append("</div>")
+        p.append('<p class="mut">Kaynak: FortiGate uygulama kontrolü kayıtları. Şifreli bağlantılarda yalnızca sitenin adı görülür; '
+                 'açılan sayfalar, aramalar ve içerik görülmez ve kaydedilmez. Adı görülemeyen bağlantılar IP adresinin sahibi şirketle gösterilir. '
+                 'Kayıtlar %d gün saklanır. Çalışanların bu izlemeden haberdar edilmesi (KVKK) işverenin sorumluluğundadır.</p></main></body></html>'
+                 % wsite.SITE_GUN)
+        tmp = os.path.join(OUT_DIR, "." + fname + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("".join(p))
+        os.replace(tmp, os.path.join(OUT_DIR, fname))
+
+
+if __name__ == "__main__":
+    if "--sayfa" in sys.argv:
+        pages()
+    else:
+        listen()
