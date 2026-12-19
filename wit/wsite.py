@@ -12,6 +12,16 @@ Ornek site.conf:
     site_gun = 7                    (siteler kac gun saklansin)
 (son kisim istege bagli: paket hizi indirme/yukleme Mbps; hiz testi yoksa "hat doldu" uyarisi bunu kullanir)
 """
+import codecs
+
+
+def _tr_fallback(e):
+    # UTF-8 olmayan baytlar (FortiGate'teki Windows-1254 cihaz adlari, or. "Akın") Turkce olarak okunur
+    return e.object[e.start:e.end].decode("cp1254", "replace"), e.end
+
+
+codecs.register_error("tr", _tr_fallback)
+
 CONF = "/etc/wit-report/site.conf"
 
 NAME = "WIT·Ofis"

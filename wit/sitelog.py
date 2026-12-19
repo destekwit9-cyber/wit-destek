@@ -64,6 +64,24 @@ prebid.org a-mo.net adtrafficquality.google fundingchoicesmessages.google.com im
 ezoic.net ezodn.com ampproject.org cdn.ampproject.org trustarc.com consensu.org quantcast.com usercentrics.eu
 didomi.io cookie-script.com iubenda.com tiqcdn.com tealiumiq.com permutive.com permutive.app piano.io tinypass.com
 """.split())
+SYS = set("""
+microsoft.com windowsupdate.com windows.com windows.net msedge.net msftconnecttest.com msftncsi.com msn.com
+azureedge.net azurefd.net trafficmanager.net digicert.com sectigo.com usertrust.com globalsign.com letsencrypt.org
+lencr.org pki.goog entrust.net eset.com eset.systems esetsoftware.com kaspersky.com kaspersky-labs.com avast.com
+avg.com bitdefender.com bitdefender.net sophos.com trendmicro.com symantec.com norton.com mcafee.com
+apple.com icloud.com amazonaws.com cloudfront.net akamaihd.net akamaized.net akamai.net akamaiedge.net edgekey.net
+edgesuite.net fastly.net fastly-edge.com b-cdn.net jsdelivr.net cloudflare.com cloudflare.net cloudflare-dns.com
+ip-api.com ipify.org ifconfig.me ipinfo.io ntp.org pool.ntp.org gvt1.com gvt2.com
+""".split())
+
+
+def is_sys(site, cat=""):
+    if cat == "Güncelleme":
+        return True
+    p = plain(site).split(".")
+    return any(".".join(p[i:]) in SYS for i in range(len(p) - 1))
+
+
 SITE_NAMES = {
     "tmgrup.com.tr": "Sabah / ATV / A Haber (Turkuvaz)", "iha.com.tr": "İHA", "dha.com.tr": "DHA",
     "aa.com.tr": "Anadolu Ajansı",
@@ -286,7 +304,7 @@ def listen():
             r = agg.get((ip, site))
             cat = r[6] if r and r[6] != "Ağ servisi" else ""
             out.append([ip, dhcp.get(ip) or names.get(ip, ""), plain(site), SITE_NAMES.get(site, ""), cat, v[1],
-                        v[2], v[5], v[4], 1 if len(v) > 6 else 0, 1 if is_ad(site) else 0])
+                        v[2], v[5], v[4], 1 if len(v) > 6 else 0, 1 if is_ad(site) else 0, 1 if is_sys(site, cat) else 0])
         tmp = os.path.join(OUT_DIR, ".ziyaretler.json.tmp")
         with open(tmp, "w") as f:
             json.dump({"t": time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(nowt)), "rows": out}, f,
@@ -304,7 +322,7 @@ def listen():
         if data and (b'type="traffic"' in data or b'subtype="app-ctrl"' in data or b'subtype="webfilter"' in data):
             try:
                 kv = {m.group(1): (m.group(3) if m.group(3) is not None else m.group(2))
-                      for m in KV.finditer(data.decode("utf-8", "replace"))}
+                      for m in KV.finditer(data.decode("utf-8", "tr"))}
             except Exception:
                 kv = {}
             sid = kv.get("sessionid")
@@ -619,11 +637,15 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
         p.append('<div class="per">%s</div>' % "".join(
             '<a href="%s"%s>%s</a>' % (f, ' class="on"' if f == fname else "", esc(t)) for f, t, _ in vspecs))
         nad = sum(1 for _d, v, _c in rows if is_ad(v[3]))
+        nsy = sum(1 for _d, v, c in rows if not is_ad(v[3]) and is_sys(v[3], c))
         p.append('<style>tr.ad{display:none}body.ads tr.ad{display:table-row}tr.ad td{opacity:.55}</style>'
                  '<div class="card"><input class="q" placeholder="Cihaz adı, IP veya site ara… (ör. instagram, 192.168.2.62)" '
                  'oninput="var q=this.value.toLowerCase();document.querySelectorAll(\'tr.zv\').forEach(function(e){e.style.display=e.dataset.k.indexOf(q)<0?\'none\':\'\'})">'
                  '<label class="mut" style="display:block;margin:0 0 8px"><input type="checkbox" onchange="document.body.classList.toggle(\'ads\',this.checked)"> '
-                 'Reklam, izleme ve çerez bağlantılarını da göster (%d kayıt gizli)</label>' % nad)
+                 'Reklam, izleme ve çerez bağlantılarını da göster (%d kayıt gizli)</label>'
+                 '<style>tr.sy{display:none}body.sys tr.sy{display:table-row}tr.sy td{opacity:.55}</style>'
+                 '<label class="mut" style="display:block;margin:0 0 8px"><input type="checkbox" onchange="document.body.classList.toggle(\'sys\',this.checked)"> '
+                 'Arka plan bağlantılarını da göster: Windows güncelleme, antivirüs, sertifika, CDN (%d kayıt gizli)</label>' % (nad, nsy))
         if not rows:
             p.append('<p class="mut">Bu dönem için henüz ziyaret kaydı yok.</p>')
         else:
@@ -636,7 +658,7 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
                 nm = names.get(ip, "")
                 lb = ("%s <span class='mut'>(%s)</span>" % (esc(SITE_NAMES[site]), esc(site))) if site in SITE_NAMES else esc(plain(site))
                 p.append('<tr class="zv%s" data-k="%s"><td>%s</td><td><b>%s</b>%s</td><td class="mut">%s</td><td>%s – %s</td><td class="n"><b>%s</b></td><td class="n">%s</td></tr>'
-                         % (" ad" if is_ad(site) else "", esc((nm + " " + ip + " " + site + " " + SITE_NAMES.get(site, "")).lower()),
+                         % (" ad" if is_ad(site) else (" sy" if is_sys(site, cat) else ""), esc((nm + " " + ip + " " + site + " " + SITE_NAMES.get(site, "")).lower()),
                             ("<b>%s</b> <span class='mut'>(%s)</span>" % (esc(nm), esc(ip))) if nm else "<b>%s</b>" % esc(ip),
                             lb, (' <span class="tag">%s</span>' % esc(cat)) if cat else "",
                             d[8:10] + "." + d[5:7] + "." + d[:4], esc(st), "<i>hâlâ açık</i>" if still else esc(en), dur, fmt_b(byt)))
@@ -659,6 +681,7 @@ LIVE_HTML = """<style>tr.ad td{opacity:.55}.dot{display:inline-block;width:9px;h
 <div class="card"><p class="mut" style="margin-top:0"><span class="dot"></span><span id="zd">Bağlanıyor…</span></p>
 <input class="q" id="zq" placeholder="Cihaz adı, IP veya site ara… (ör. instagram, 192.168.2.62)">
 <label class="mut" style="display:block;margin:0 0 8px"><input type="checkbox" id="za"> Reklam, izleme ve çerez bağlantılarını da göster (<span id="zn">0</span> kayıt gizli)</label>
+<label class="mut" style="display:block;margin:0 0 8px"><input type="checkbox" id="zs"> Arka plan bağlantılarını da göster: Windows güncelleme, antivirüs, sertifika, CDN (<span id="zm">0</span> kayıt gizli)</label>
 <table><thead><tr><th>Cihaz</th><th>Site</th><th>Tarih</th><th>Giriş – çıkış</th><th class="n">Kaldığı süre</th><th class="n">Veri</th></tr></thead><tbody id="zb"></tbody></table></div>"""
 
 LIVE_JS = """<script>
@@ -666,19 +689,19 @@ var D=[],T="";
 function e(x){return String(x==null?"":x).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 function fb(b){var u=["B","KB","MB","GB","TB"],i=0;while(b>=1024&&i<4){b/=1024;i++}return(i<2?b.toFixed(0):b.toFixed(1))+" "+u[i]}
 function du(s){if(s<60)return"1 dk'dan az";var m=Math.round(s/60);return m<60?m+" dk":Math.floor(m/60)+" sa "+(m%60)+" dk"}
-function draw(){var q=document.getElementById("zq").value.toLowerCase(),a=document.getElementById("za").checked,h=[],n=0;
+function draw(){var q=document.getElementById("zq").value.toLowerCase(),a=document.getElementById("za").checked,sy=document.getElementById("zs").checked,h=[],n=0,m=0;
 var tar=T.slice(0,10);
-D.forEach(function(r){if(r[10])n++;if(r[10]&&!a)return;
+D.forEach(function(r){if(r[10])n++;else if(r[11])m++;if(r[10]&&!a)return;if(r[11]&&!r[10]&&!sy)return;
 var k=(r[1]+" "+r[0]+" "+r[2]+" "+r[3]).toLowerCase();if(q&&k.indexOf(q)<0)return;if(h.length>=1500)return;
-h.push('<tr'+(r[10]?' class="ad"':'')+'><td>'+(r[1]?'<b>'+e(r[1])+'</b> <span class="mut">('+e(r[0])+')</span>':'<b>'+e(r[0])+'</b>')+'</td><td><b>'+
+h.push('<tr'+(r[10]||r[11]?' class="ad"':'')+'><td>'+(r[1]?'<b>'+e(r[1])+'</b> <span class="mut">('+e(r[0])+')</span>':'<b>'+e(r[0])+'</b>')+'</td><td><b>'+
 (r[3]?e(r[3])+'</b> <span class="mut">('+e(r[2])+')</span>':e(r[2])+'</b>')+(r[4]?' <span class="tag">'+e(r[4])+'</span>':'')+
 '</td><td class="mut">'+tar+'</td><td>'+e(r[5])+' – '+(r[9]?'<i>hâlâ açık</i>':e(r[6]))+'</td><td class="n"><b>'+du(r[7])+'</b></td><td class="n">'+fb(r[8])+'</td></tr>')});
-document.getElementById("zn").textContent=n;
+document.getElementById("zn").textContent=n;document.getElementById("zm").textContent=m;
 document.getElementById("zb").innerHTML=h.length?h.join(""):'<tr><td colspan=6 class="mut">Kayıt yok.</td></tr>'}
 function yukle(){fetch("ziyaretler.json?"+Date.now()).then(function(r){return r.json()}).then(function(d){D=d.rows;T=d.t;
 document.getElementById("zd").textContent="Canlı · son güncelleme "+d.t.slice(11)+" · "+d.rows.length+" ziyaret";draw()})
 .catch(function(){document.getElementById("zd").textContent="Sunucuya ulaşılamadı, yeniden deneniyor…"})}
-document.getElementById("zq").oninput=draw;document.getElementById("za").onchange=draw;yukle();setInterval(yukle,10000);
+document.getElementById("zq").oninput=draw;document.getElementById("za").onchange=draw;document.getElementById("zs").onchange=draw;yukle();setInterval(yukle,10000);
 </script>"""
 
 
