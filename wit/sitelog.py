@@ -84,6 +84,11 @@ APP_SYS = re.compile(r"(^|\.)(Services|Messaging|Push|Push\.Notification|Notific
                      r"Microsoft\.Windows\.Update)$", re.I)
 
 
+PROXY = re.compile(r"psiphon|ultrasurf|tor\.browser|^tor$|hotspot.?shield|hola|windscribe|protonvpn|nordvpn|expressvpn|"
+                   r"surfshark|tunnelbear|betternet|urban.?vpn|zenmate|cyberghost|lantern|freegate|softether|opera.?vpn|"
+                   r"touch.?vpn|vpn.?proxy", re.I)
+
+
 def generic_app(a):
     return a in GENERIC or a.upper().startswith(("SSL", "TLS", "HTTP", "QUIC", "DNS"))
 
@@ -473,6 +478,9 @@ def listen():
                 app = kv.get("app", "")
                 if app and not generic_app(app) and not e[1]:
                     e[1] = app
+                    if PROXY.search(app):
+                        alert("p" + src + app, "🚨 Engel aşma / VPN programı kullanılıyor: %s\nCihaz: %s\nBu program firewall denetimini atlatır."
+                              % (pretty(app), devname(src)))
                 cat = kv.get("catdesc") or ("" if generic_app(app) else CAT_TR.get(kv.get("appcat", ""), kv.get("appcat", "")))
                 if cat and not e[2]:
                     e[2] = cat

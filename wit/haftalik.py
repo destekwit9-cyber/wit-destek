@@ -35,19 +35,31 @@ def build(days):
         names = json.load(open(os.path.join(REPORT, "dhcp.json")))
     except Exception:
         pass
+    try:  # sabit IP'li cihazlar: izleme listesindeki adlar
+        for t, d in json.load(open(IZLE)).get("dev", {}).items():
+            names.setdefault(t.split(":")[0], d.get("name", ""))
+    except Exception:
+        pass
     d0, d1 = days[0], days[-1]
     span = "%s – %s" % (d0.strftime("%d.%m"), d1.strftime("%d.%m.%Y"))
     out = ["📊 Haftalık rapor (%s)" % span]
 
     # internet kullanimi (siteler verisinden; kamera agi haric)
-    dev, site, total = {}, {}, 0
+    dev, site, total, proxy = {}, {}, 0, {}
     for d in days:
-        agg = sitelog.load_day(d.isoformat())[0]
+        agg, nm, _e, _v = sitelog.load_day(d.isoformat())
+        for k, v in nm.items():
+            names.setdefault(k, v)
         for (ip, s), r in agg.items():
+            if ip == sitelog.SELF_IP:
+                continue
             b = r[0] + r[1]
+            if sitelog.PROXY.search(s):
+                p = proxy.setdefault(sitelog.pretty(s), {})
+                p[ip] = p.get(ip, 0) + b
             total += b
             dev[ip] = dev.get(ip, 0) + b
-            if s.startswith("ip:") or s == "?" or sitelog.is_ad(s) or sitelog.is_sys(s, r[6]):
+            if s.startswith(("ip:", "(")) or s == "?" or "(reklam)" in s or sitelog.is_ad(s) or sitelog.is_sys(s, r[6]):
                 continue
             k = sitelog.SITE_NAMES.get(s) or sitelog.pretty(s)
             site[k] = site.get(k, 0) + b
@@ -62,6 +74,11 @@ def build(days):
             out.append("🔝 En çok kullanılan siteler:\n" + "\n".join("  • %s — %s" % (k, gb(b)) for k, b in ts))
     else:
         out.append("\n🌐 İnternet kullanım verisi yok.")
+
+    if proxy:
+        out.append("🚨 Engel aşma / VPN programı kullanımı (firewall denetimini atlatır):\n" + "\n".join(
+            "  • %s: %s" % (app, ", ".join("%s (%s)" % (names.get(ip) or ip, gb(b)) for ip, b in sorted(u.items(), key=lambda kv: -kv[1])))
+            for app, u in proxy.items()))
 
     # hiz testi
     try:
@@ -122,9 +139,14 @@ def build(days):
 
     # yeni cihazlar
     try:
-        nd = [v for v in json.load(open(DEVS)).values() if d0.isoformat() <= v.get("ilk", "")[:10] <= d1.isoformat()]
+        allv = list(json.load(open(DEVS)).values())
     except Exception:
-        nd = []
+        allv = []
+    first = min((v.get("ilk", "")[:10] for v in allv if v.get("ilk")), default="")
+    nd = [v for v in allv if d0.isoformat() <= v.get("ilk", "")[:10] <= d1.isoformat() and v.get("ilk", "")[:10] != first]
+    if first and d0.isoformat() <= first <= d1.isoformat():
+        out.append("\n📋 İzleme %s.%s'de başladı; kurulumda ağda %d cihaz kaydedildi."
+                   % (first[8:10], first[5:7], sum(1 for v in allv if v.get("ilk", "")[:10] == first)))
     if nd:
         out.append("\n🆕 Ağa ilk kez bağlanan %d cihaz: %s" % (
             len(nd), ", ".join((v.get("isim") or v.get("ip", "?")) for v in nd[:10]) + (" …" if len(nd) > 10 else "")))
