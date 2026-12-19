@@ -216,6 +216,27 @@ def listen():
             if fn.startswith("gun-") and fn[4:14] < cut:
                 os.remove(os.path.join(DATA, fn))
 
+    last_live = 0
+    dhcp = {}
+
+    def write_live():
+        nowt = time.time()
+        snap = vis + [[k[0], hm_of(v[0]), hm_of(v[1]), k[1], v[2], int(v[1] - v[0]), 1] for k, v in vis_open.items()
+                      if v[2] >= 20000 or v[1] - v[0] >= 30]
+        snap.sort(key=lambda v: (v[1], v[2]), reverse=True)
+        out = []
+        for v in snap[:3000]:
+            ip, site = v[0], v[3]
+            r = agg.get((ip, site))
+            cat = r[6] if r and r[6] != "Ağ servisi" else ""
+            out.append([ip, dhcp.get(ip) or names.get(ip, ""), site, SITE_NAMES.get(site, ""), cat, v[1],
+                        v[2], v[5], v[4], 1 if len(v) > 6 else 0, 1 if is_ad(site) else 0])
+        tmp = os.path.join(OUT_DIR, ".ziyaretler.json.tmp")
+        with open(tmp, "w") as f:
+            json.dump({"t": time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(nowt)), "rows": out}, f,
+                      ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, os.path.join(OUT_DIR, "ziyaretler.json"))
+
     while True:
         try:
             data = s.recv(16384)
@@ -290,6 +311,17 @@ def listen():
                             vis_open[k] = [s0, now, up + down]
                     if kv.get("action") in FINAL:
                         sess.pop(sid, None)
+        if now - last_live >= 10:
+            try:
+                if now - last_flush >= 60 or not dhcp:
+                    try:
+                        dhcp = json.load(open(os.path.join(OUT_DIR, "dhcp.json")))
+                    except Exception:
+                        dhcp = {"": ""}
+                write_live()
+            except Exception as ex:
+                print("canli yazma hatasi:", ex, flush=True)
+            last_live = now
         if now - last_flush >= 60:
             d = dt.date.today().isoformat()
             try:
@@ -499,6 +531,18 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
     vspecs = [("ziyaretler.html", specs[0][1], specs[0][2]), ("ziyaretler-dun.html", specs[1][1], specs[1][2]),
               ("ziyaretler-7.html", specs[2][1], specs[2][2])]
     for fname, title, dlist in vspecs:
+        if fname == "ziyaretler.html":
+            p = [css.replace("WIT – Siteler", "WIT – Ziyaretler").replace('<meta http-equiv="refresh" content="300">', ""),
+                 nav_header("ziyaretler.html", upd, "canlı · 10 saniyede bir"), "<main>"]
+            p.append('<div class="per">%s</div>' % "".join(
+                '<a href="%s"%s>%s</a>' % (f, ' class="on"' if f == fname else "", esc(t)) for f, t, _ in vspecs))
+            p.append(LIVE_HTML)
+            p.append('<p class="mut">%s</p></main>%s</body></html>' % (VIS_NOTE, LIVE_JS))
+            tmp = os.path.join(OUT_DIR, "." + fname + ".tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write("".join(p))
+            os.replace(tmp, os.path.join(OUT_DIR, fname))
+            continue
         rows = []
         for d in dlist:
             agg, _n, _e, vis = days.get(d, ({}, {}, {}, []))
@@ -537,13 +581,43 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
             p.append("</table>")
             if len(rows) > 4000:
                 p.append('<p class="mut">En yeni 4000 ziyaret gösteriliyor (toplam %d).</p>' % len(rows))
-        p.append('</div><p class="mut">Bir ziyaret: aynı cihazın aynı siteyle aralıksız bağlantısı; 5 dakikadan uzun ara verilirse yeni ziyaret sayılır. '
-                 '"Kaldığı süre" bağlantının açık kaldığı süredir; arka planda açık bırakılan sekme ya da uygulama da süreye dahildir. '
-                 'Çok kısa ve küçük bağlantılar (30 sn ve 20 KB altı) listelenmez. Şifreli bağlantılarda yalnızca sitenin adı görülür; açılan sayfalar ve içerik kaydedilmez.</p></main></body></html>')
+        p.append('</div><p class="mut">%s</p></main></body></html>' % VIS_NOTE)
         tmp = os.path.join(OUT_DIR, "." + fname + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             f.write("".join(p))
         os.replace(tmp, os.path.join(OUT_DIR, fname))
+
+
+VIS_NOTE = ('Bir ziyaret: aynı cihazın aynı siteyle aralıksız bağlantısı; 5 dakikadan uzun ara verilirse yeni ziyaret sayılır. '
+            '"Kaldığı süre" bağlantının açık kaldığı süredir; arka planda açık bırakılan sekme ya da uygulama da süreye dahildir. '
+            'Bağlantı kapanınca ya da 2 dakikada bir (uzun bağlantılar) listeye düşer. '
+            'Çok kısa ve küçük bağlantılar (30 sn ve 20 KB altı) listelenmez. Şifreli bağlantılarda yalnızca sitenin adı görülür; açılan sayfalar ve içerik kaydedilmez.')
+
+LIVE_HTML = """<style>tr.ad td{opacity:.55}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#1e8e3e;margin-right:6px;animation:b 1.6s infinite}@keyframes b{50%{opacity:.25}}</style>
+<div class="card"><p class="mut" style="margin-top:0"><span class="dot"></span><span id="zd">Bağlanıyor…</span></p>
+<input class="q" id="zq" placeholder="Cihaz adı, IP veya site ara… (ör. instagram, 192.168.2.62)">
+<label class="mut" style="display:block;margin:0 0 8px"><input type="checkbox" id="za"> Reklam, izleme ve çerez bağlantılarını da göster (<span id="zn">0</span> kayıt gizli)</label>
+<table><thead><tr><th>Cihaz</th><th>Site</th><th>Tarih</th><th>Giriş – çıkış</th><th class="n">Kaldığı süre</th><th class="n">Veri</th></tr></thead><tbody id="zb"></tbody></table></div>"""
+
+LIVE_JS = """<script>
+var D=[],T="";
+function e(x){return String(x==null?"":x).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function fb(b){var u=["B","KB","MB","GB","TB"],i=0;while(b>=1024&&i<4){b/=1024;i++}return(i<2?b.toFixed(0):b.toFixed(1))+" "+u[i]}
+function du(s){if(s<60)return"1 dk'dan az";var m=Math.round(s/60);return m<60?m+" dk":Math.floor(m/60)+" sa "+(m%60)+" dk"}
+function draw(){var q=document.getElementById("zq").value.toLowerCase(),a=document.getElementById("za").checked,h=[],n=0;
+var tar=T.slice(0,10);
+D.forEach(function(r){if(r[10])n++;if(r[10]&&!a)return;
+var k=(r[1]+" "+r[0]+" "+r[2]+" "+r[3]).toLowerCase();if(q&&k.indexOf(q)<0)return;if(h.length>=1500)return;
+h.push('<tr'+(r[10]?' class="ad"':'')+'><td>'+(r[1]?'<b>'+e(r[1])+'</b> <span class="mut">('+e(r[0])+')</span>':'<b>'+e(r[0])+'</b>')+'</td><td><b>'+
+(r[3]?e(r[3])+'</b> <span class="mut">('+e(r[2])+')</span>':e(r[2])+'</b>')+(r[4]?' <span class="tag">'+e(r[4])+'</span>':'')+
+'</td><td class="mut">'+tar+'</td><td>'+e(r[5])+' – '+(r[9]?'<i>hâlâ açık</i>':e(r[6]))+'</td><td class="n"><b>'+du(r[7])+'</b></td><td class="n">'+fb(r[8])+'</td></tr>')});
+document.getElementById("zn").textContent=n;
+document.getElementById("zb").innerHTML=h.length?h.join(""):'<tr><td colspan=6 class="mut">Kayıt yok.</td></tr>'}
+function yukle(){fetch("ziyaretler.json?"+Date.now()).then(function(r){return r.json()}).then(function(d){D=d.rows;T=d.t;
+document.getElementById("zd").textContent="Canlı · son güncelleme "+d.t.slice(11)+" · "+d.rows.length+" ziyaret";draw()})
+.catch(function(){document.getElementById("zd").textContent="Sunucuya ulaşılamadı, yeniden deneniyor…"})}
+document.getElementById("zq").oninput=draw;document.getElementById("za").onchange=draw;yukle();setInterval(yukle,10000);
+</script>"""
 
 
 if __name__ == "__main__":
