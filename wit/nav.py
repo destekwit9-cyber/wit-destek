@@ -14,6 +14,7 @@ PAGES = [
     ("siteler.html", "Siteler", "Hangi cihaz hangi siteye ve uygulamaya ne zaman girdi"),
     ("ziyaretler.html", "Ziyaretler", "Kim hangi siteye ne zaman girdi, ne kadar kaldı"),
     ("guvenlik.html", "Güvenlik", "Engellenen saldırılar, virüsler, VPN ve yönetici girişleri"),
+    ("durum.html", "Durum", "Cihazlar açık mı, internet kesintileri, FortiGate sağlığı ve lisanslar"),
     ("kameralar.html", "Kameralar", "Kamera ağının internet trafiği: hangi kamera ne kadar, nereye veri gönderiyor"),
     ("trafik.html#hiz", "Hız testi", "Sağlayıcının saat saat verdiği gerçek hız"),
     ("cihazlar.html", "Ağdaki cihazlar", "Şu an bağlı olan ve daha önce görülen bütün cihazlar"),
@@ -58,7 +59,8 @@ def header(active, updated, note="15 dakikada bir yenilenir"):
     title, desc = "", ""
     for href, name, d in PAGES:
         if (href.endswith("#hiz") and not wsite.HIZ) or (href == "kameralar.html" and not wsite.KAMERA) \
-                or (href in ("siteler.html", "ziyaretler.html", "guvenlik.html") and not wsite.SITE):
+                or (href in ("siteler.html", "ziyaretler.html", "guvenlik.html") and not wsite.SITE) \
+                or (href == "durum.html" and not os.path.exists("/etc/systemd/system/wit-izle.timer")):
             continue
         if href == "index.html" and not wsite.DESTEK:
             href = "destek.html"  # musteri kurulumu: WIT Destek indirme sayfasi

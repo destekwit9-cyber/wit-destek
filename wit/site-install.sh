@@ -13,12 +13,12 @@ FGT=$(sed -n 's/^fortigate *= *//p' "$SC" | head -1)
 echo "== Paketler =="
 timedatectl set-timezone Europe/Istanbul || true
 DEBIAN_FRONTEND=noninteractive apt-get update -q >/dev/null
-DEBIAN_FRONTEND=noninteractive apt-get install -y -q nfdump python3 curl ca-certificates >/dev/null
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q nfdump python3 curl ca-certificates iputils-ping >/dev/null
 systemctl disable --now nfdump.service 2>/dev/null || true
 
 mkdir -p /opt/wit-report /etc/wit-report /var/lib/wit-report /var/lib/wit-flow
 install -d -m 700 /var/lib/wit-backup
-for f in wsite.py nav.py flow.py canli.py fgt.py notify.py speed.py web.py sitelog.py; do
+for f in wsite.py nav.py flow.py canli.py fgt.py notify.py speed.py web.py sitelog.py izle.py; do
   curl -fsSL "$BASE/$f" -o "/opt/wit-report/$f"
 done
 chmod 755 /opt/wit-report/*.py
@@ -243,7 +243,31 @@ if [ ! -s /etc/wit-report/web.conf ]; then
   echo "== Rapor sayfalari icin kullanici adi ve sifre belirleyin =="
   /usr/bin/python3 /opt/wit-report/web.py --sifre < /dev/tty || true
 fi
+cat > /etc/systemd/system/wit-izle.service <<'EOF'
+[Unit]
+Description=WIT durum: cihaz ve internet erisilebilirligi
+
+[Service]
+Type=oneshot
+Nice=5
+TimeoutStartSec=50
+ExecStart=/usr/bin/python3 /opt/wit-report/izle.py
+EOF
+cat > /etc/systemd/system/wit-izle.timer <<'EOF'
+[Unit]
+Description=WIT durum dakikada bir
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
 systemctl enable --now wit-nfcapd.service wit-flow.timer wit-fgt.timer >/dev/null
+systemctl enable --now wit-izle.timer >/dev/null
 systemctl enable wit-report-web.service wit-canli.service >/dev/null
 systemctl restart wit-report-web.service wit-canli.service || echo "UYARI: web servisi baslamadi (sifre belirlendi mi?)"
 if [ -n "$HIZ" ]; then
