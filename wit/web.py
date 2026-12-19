@@ -12,17 +12,25 @@ Iki rol var:
   tam     -> WIT teknisyeni: butun sayfalar
   musteri -> musteri yoneticisi: sade menu (Durum, Baglantilar, Agdaki cihazlar, Guvenlik ayrintisi yok)
 """
-import base64
 import functools
 import getpass
 import hashlib
 import hmac
+import html
 import http.server
 import os
 import re
 import secrets
 import sys
 import time
+import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import wsite  # noqa: E402
+    SITE_NAME = wsite.NAME
+except Exception:
+    SITE_NAME = "WIT"
 
 ROOT = "/var/lib/wit-report"
 CONF = "/etc/wit-report/web.conf"
@@ -147,25 +155,89 @@ def del_user(name):
     os.system("systemctl restart wit-report-web.service")
 
 
+SESS = {}  # oturum anahtari -> (kullanici, rol, bitis)
+TTL = 12 * 3600
+COOKIE = "witoturum"
+
+LOGIN = """<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Giriş – %(site)s</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#202124;color:#202124}
+form{background:#fff;border-radius:16px;padding:32px 30px;width:min(360px,92vw);border-top:6px solid #f5c400;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.l{font-weight:800;font-size:26px;letter-spacing:.5px}.l span{color:#f5c400}.s{color:#6b6f76;margin:2px 0 22px}
+label{display:block;font-weight:600;margin:12px 0 6px}input{width:100%%;padding:11px 12px;border:1px solid #d0d3d8;border-radius:10px;font-size:16px}
+input:focus{outline:2px solid #f5c400;border-color:#f5c400}button{margin-top:20px;width:100%%;padding:12px;border:0;border-radius:999px;
+background:#f5c400;font-weight:800;font-size:16px;cursor:pointer}.e{background:#fde7e9;color:#b3261e;border-radius:10px;padding:9px 12px;margin-bottom:6px;font-weight:600}
+.f{color:#9a9da3;font-size:12.5px;margin-top:16px;text-align:center}</style></head><body>
+<form method="post" action="giris"><div class="l">WIT<span>·</span>İzleme</div><div class="s">%(site)s</div>%(err)s
+<input type="hidden" name="d" value="%(d)s"><label for="k">Kullanıcı adı</label><input id="k" name="kullanici" autocomplete="username" autofocus required>
+<label for="p">Şifre</label><input id="p" name="sifre" type="password" autocomplete="current-password" required>
+<button type="submit">Giriş yap</button><div class="f">WIT Bilişim · +90 212 270 20 52</div></form></body></html>"""
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     fails = {}
 
     def log_message(self, fmt, *args):
         pass
 
+    def _sess(self):
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == COOKIE and v in SESS:
+                user, rol, exp = SESS[v]
+                if exp > time.time() and user in users():
+                    return v, user, rol
+                SESS.pop(v, None)
+        return None, None, None
+
     def _ok(self):
-        """Dogru giriste rolu ('tam' / 'musteri'), yoksa None dondurur."""
-        h = self.headers.get("Authorization", "")
-        if not h.startswith("Basic "):
-            return None
+        """Gecerli oturumda rolu ('tam' / 'musteri'), yoksa None dondurur."""
+        return self._sess()[2]
+
+    def _login_page(self, err="", d=""):
+        body = (LOGIN % {"site": html.escape(SITE_NAME), "d": html.escape(d, quote=True),
+                         "err": ('<div class="e">%s</div>' % html.escape(err)) if err else ""}).encode()
+        self.send_response(401 if err else 200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _redirect(self, to, cookie=None):
+        self.send_response(302)
+        self.send_header("Location", to)
+        if cookie is not None:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+
+    def _do_login(self):
+        ip = self.client_address[0]
+        n, t = self.fails.get(ip, (0, 0))
+        if time.time() - t > 600:
+            n = 0
         try:
-            user, pw = base64.b64decode(h[6:]).decode("utf-8").split(":", 1)
+            ln = min(int(self.headers.get("Content-Length", 0)), 4096)
+            f = urllib.parse.parse_qs(self.rfile.read(ln).decode("utf-8", "replace"))
         except Exception:
-            return None
+            f = {}
+        user, pw = (f.get("kullanici") or [""])[0].strip(), (f.get("sifre") or [""])[0]
+        d = (f.get("d") or [""])[0]
+        if not re.fullmatch(r"[A-Za-z0-9._-]+\.(html|json)(#\w+)?|", d):
+            d = ""
+        if n >= 5:
+            time.sleep(3)  # 10 dakikada 5 yanlis denemeden sonra yavaslat
         u = users().get(user)
-        if u and hmac.compare_digest(digest(pw, u[1]), u[2]):
-            return u[0]
-        return None
+        if not (u and hmac.compare_digest(digest(pw, u[1]), u[2])):
+            self.fails[ip] = (n + 1, time.time())
+            return self._login_page("Kullanıcı adı ya da şifre yanlış." if users() else
+                                    "Henüz kullanıcı yok: sudo python3 /opt/wit-report/web.py --sifre", d)
+        self.fails.pop(ip, None)
+        tok = secrets.token_urlsafe(32)
+        for k in [k for k, v in SESS.items() if v[2] < time.time()]:
+            SESS.pop(k, None)
+        SESS[tok] = (user, u[0], time.time() + TTL)
+        self._redirect(d or "/", "%s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict" % (COOKIE, tok, TTL))
 
     def _page(self):
         return self.path.split("?", 1)[0].split("#", 1)[0].lstrip("/")
@@ -185,6 +257,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = os.path.join(ROOT, page)
         if page.endswith(".html") and os.path.isfile(path):
             body = open(path, "rb").read().replace(b"</head>", ("<style>%s</style></head>" % ROL_CSS[rol]).encode(), 1)
+            body = body.replace(b"<!--kullanici-->", html.escape(self._sess()[1] or "").encode(), 1)
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -201,21 +274,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return None
 
     def _deny(self):
-        ip = self.client_address[0]
-        n, t = self.fails.get(ip, (0, 0))
-        if time.time() - t > 600:
-            n = 0
-        self.fails[ip] = (n + 1, time.time())
-        if n >= 5:  # 10 dakikada 5 yanlis denemeden sonra yavaslat
-            time.sleep(3)
-        self.send_response(401)
-        self.send_header("WWW-Authenticate", 'Basic realm="WIT rapor", charset="UTF-8"')
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.end_headers()
-        msg = "Sifre gerekli." if users() else "Sifre henuz belirlenmedi: sudo python3 /opt/wit-report/web.py --sifre"
-        self.wfile.write(msg.encode())
+        page = self._page()
+        if page == "" or page.endswith(".html"):
+            return self._redirect("giris" + ("?d=" + urllib.parse.quote(page) if page else ""))
+        return self._text(401, "Oturum kapalı; sayfayı yenileyip yeniden giriş yapın.")
 
     def do_GET(self):
+        page = self._page()
+        if page == "giris":
+            d = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", [""])[0]
+            return self._login_page(d=d if re.fullmatch(r"[A-Za-z0-9._-]+\.(html|json)", d or "x") else "")
+        if page == "cikis":
+            tok = self._sess()[0]
+            SESS.pop(tok, None)
+            return self._redirect("giris", "%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict" % COOKIE)
         rol = self._ok()
         if not rol:
             return self._deny()
@@ -233,11 +305,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._serve(rol, head_only=True)
 
     def do_POST(self):
-        if not self._ok():
-            return self._deny()
         origin = self.headers.get("Origin")
         if origin and origin.split("://", 1)[-1] != self.headers.get("Host", ""):
             return self._text(403, "Izin verilmedi.")
+        if self._page() == "giris":
+            return self._do_login()
+        if not self._ok():
+            return self._deny()
         if self.path != "/olc":
             return self._text(404, "Yok.")
         son = os.path.join(ISTEK, "son")

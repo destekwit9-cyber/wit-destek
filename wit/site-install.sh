@@ -18,7 +18,7 @@ systemctl disable --now nfdump.service 2>/dev/null || true
 
 mkdir -p /opt/wit-report /etc/wit-report /var/lib/wit-report /var/lib/wit-flow
 install -d -m 700 /var/lib/wit-backup
-for f in wsite.py nav.py flow.py canli.py fgt.py notify.py speed.py web.py sitelog.py izle.py; do
+for f in wsite.py nav.py flow.py canli.py fgt.py notify.py speed.py web.py sitelog.py izle.py haftalik.py; do
   curl -fsSL "$BASE/$f" -o "/opt/wit-report/$f"
 done
 chmod 755 /opt/wit-report/*.py
@@ -234,6 +234,26 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
+  cat > /etc/systemd/system/wit-haftalik.service <<'EOF'
+[Unit]
+Description=WIT haftalik ozet raporu (Telegram)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/wit-report/haftalik.py
+EOF
+  cat > /etc/systemd/system/wit-haftalik.timer <<'EOF'
+[Unit]
+Description=WIT haftalik rapor: pazartesi 08:40
+
+[Timer]
+OnCalendar=Mon *-*-* 08:40:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
   SITE=1
 fi
 
@@ -276,7 +296,8 @@ if [ -n "$HIZ" ]; then
 fi
 if [ -n "$SITE" ]; then
   echo "Reklam/izleme listesi indiriliyor..."; /usr/bin/python3 /opt/wit-report/sitelog.py --liste || true
-  systemctl enable wit-site.service wit-site-sayfa.timer wit-site-liste.timer >/dev/null
+  systemctl enable wit-site.service wit-site-sayfa.timer wit-site-liste.timer wit-haftalik.timer >/dev/null
+  systemctl start wit-haftalik.timer
   systemctl start wit-site-liste.timer
   systemctl restart wit-site.service
   systemctl start wit-site-sayfa.timer

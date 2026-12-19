@@ -35,6 +35,8 @@ CSS = """
 .wn-time{color:#6b6f76;font-size:13px;text-align:right;line-height:1.35;margin-left:auto;white-space:nowrap}
 .wn-olc{background:#f5c400;color:#202124;border:0;border-radius:999px;padding:8px 16px;font-weight:800;font-size:14px;cursor:pointer;white-space:nowrap}
 .wn-olc:disabled{opacity:.6;cursor:wait}
+.wn-user{color:#9aa0a6;font-size:13px;white-space:nowrap}.wn-cikis{color:#e8eaed;text-decoration:none;font-weight:600;font-size:13px;
+border:1px solid #3c4043;border-radius:999px;padding:6px 12px;white-space:nowrap}.wn-cikis:hover{border-color:#f5c400}
 .wn-msg{display:none;max-width:1180px;margin:10px auto 0;padding:10px 16px;border-radius:10px;background:#fff4ce;color:#5c4400;font-weight:600}
 .wn-head{max-width:1180px;margin:18px auto 0;padding:0 18px;display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap}
 .wn-head h1{margin:0;font-size:24px}
@@ -77,7 +79,7 @@ def header(active, updated, note="15 dakikada bir yenilenir"):
     nm = wsite.NAME
     logo = html.escape(nm).replace("·", "<span>·</span>") if "·" in nm else html.escape(nm)
     return ('<style>%s</style><nav class="wn"><div class="wn-in"><a class="wn-logo" href="%s">%s</a>'
-            '<div class="wn-tabs">%s</div>%s'
+            '<div class="wn-tabs">%s</div>%s<span class="wn-user">👤 <!--kullanici--></span><a class="wn-cikis" href="cikis">Çıkış</a>'
             '</div></nav><div class="wn-msg" id="wnmsg"></div>%s'
             '<div class="wn-head"><div><h1>%s</h1><p>%s</p></div><div class="wn-time">Güncellendi: <b>%s</b><br>%s</div></div>'
             % (CSS, "index.html" if wsite.DESTEK else "canli.html", logo, "".join(tabs), OLC if wsite.HIZ else "", JS, html.escape(title), html.escape(desc), html.escape(updated), html.escape(note)))
