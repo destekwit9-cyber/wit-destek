@@ -40,8 +40,7 @@ ALIAS = {
     "tiktokcdn-eu.com": "tiktok.com", "ttwstatic.com": "tiktok.com", "byteoversea.com": "tiktok.com",
     "twimg.com": "x.com", "twitter.com": "x.com", "t.co": "x.com", "scdn.co": "spotify.com", "spotifycdn.com": "spotify.com",
     "1drv.com": "onedrive.com", "live.net": "onedrive.com", "gstatic.com": "google.com", "googleapis.com": "google.com",
-    "googleusercontent.com": "google.com", "gvt1.com": "google.com", "gvt2.com": "google.com", "doubleclick.net": "google.com (reklam)",
-    "googlesyndication.com": "google.com (reklam)", "teams.microsoft.com": "teams", "skype.com": "teams",
+    "googleusercontent.com": "google.com", "gvt1.com": "google.com", "gvt2.com": "google.com", "teams.microsoft.com": "teams", "skype.com": "teams",
     "icloud-content.com": "icloud.com", "aaplimg.com": "apple.com", "mzstatic.com": "apple.com", "cdn-apple.com": "apple.com",
 }
 ADS = set("""
@@ -71,11 +70,66 @@ SITE_NAMES = {
 }
 
 
+AD_FILE = os.path.join(DATA, "reklam-listesi.txt")
+AD_URLS = [  # haftada bir indirilir (sitelog.py --liste)
+    ("StevenBlack", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"),
+    ("HaGeZi Pro", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt"),
+]
+ADS_EXT = set()
+
+
+def load_ads():
+    global ADS_EXT
+    try:
+        ADS_EXT = set(x.strip() for x in open(AD_FILE) if x.strip())
+    except OSError:
+        ADS_EXT = set()
+
+
+def update_ads():
+    import urllib.request
+    got = set()
+    for name, url in AD_URLS:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 wit-izleme"})
+            txt = urllib.request.urlopen(req, timeout=120).read().decode("utf-8", "replace")
+        except Exception as ex:
+            print("%s indirilemedi: %s" % (name, ex))
+            continue
+        n = 0
+        for ln in txt.splitlines():
+            ln = ln.split("#", 1)[0].strip().lower()
+            if not ln:
+                continue
+            parts = ln.split()
+            d = parts[1] if len(parts) > 1 and parts[0] in ("0.0.0.0", "127.0.0.1") else parts[0]
+            d = d.lstrip("*.").rstrip(".")
+            if "." in d and d not in ("localhost", "0.0.0.0", "broadcasthost", "local", "localhost.localdomain"):
+                got.add(d)
+                n += 1
+        print("%s: %d adres" % (name, n))
+    if len(got) < 1000:
+        print("Liste cok kisa, eski liste korunuyor.")
+        return
+    os.makedirs(DATA, exist_ok=True)
+    tmp = AD_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        f.write("\n".join(sorted(got)))
+    os.replace(tmp, AD_FILE)
+    print("Toplam %d reklam/izleme adresi kaydedildi." % len(got))
+
+
+def host_is_ad(h):
+    p = h.split(".")
+    return any(".".join(p[i:]) in ADS or ".".join(p[i:]) in ADS_EXT for i in range(len(p) - 1))
+
+
 def is_ad(site):
-    if site in ADS:
-        return True
-    p = site.split(".")
-    return any(".".join(p[i:]) in ADS for i in range(len(p) - 1))
+    return site.startswith("ad:") or host_is_ad(site)
+
+
+def plain(site):
+    return site[3:] if site.startswith("ad:") else site
 
 
 CAT_TR = {
@@ -162,7 +216,9 @@ def listen():
                 del vis[:len(vis) - 20000]  # (ip, site) -> [up, down, n, first, last, hours, cat, app]
     last_flush = time.time()
     seen_ips = set(ip for ip, _ in agg)
-    print("dinleniyor udp/%d" % PORT, flush=True)
+    load_ads()
+    ads_loaded = time.time()
+    print("dinleniyor udp/%d, %d reklam adresi" % (PORT, len(ADS_EXT)), flush=True)
 
     def add(ip, site, cat, app, up, down, hm, hour, new):
         r = agg.get((ip, site))
@@ -229,7 +285,7 @@ def listen():
             ip, site = v[0], v[3]
             r = agg.get((ip, site))
             cat = r[6] if r and r[6] != "Ağ servisi" else ""
-            out.append([ip, dhcp.get(ip) or names.get(ip, ""), site, SITE_NAMES.get(site, ""), cat, v[1],
+            out.append([ip, dhcp.get(ip) or names.get(ip, ""), plain(site), SITE_NAMES.get(site, ""), cat, v[1],
                         v[2], v[5], v[4], 1 if len(v) > 6 else 0, 1 if is_ad(site) else 0])
         tmp = os.path.join(OUT_DIR, ".ziyaretler.json.tmp")
         with open(tmp, "w") as f:
@@ -260,7 +316,9 @@ def listen():
                 e[5] = now
                 host = kv.get("hostname", "")
                 if host and not e[0]:
-                    e[0] = base_domain(host)
+                    b = base_domain(host)
+                    hl = host.lower().rstrip(".")
+                    e[0] = ("ad:" + b) if b and not host_is_ad(b) and host_is_ad(hl) else b
                 app = kv.get("app", "")
                 if app and app not in GENERIC and not e[1]:
                     e[1] = app
@@ -322,6 +380,9 @@ def listen():
             except Exception as ex:
                 print("canli yazma hatasi:", ex, flush=True)
             last_live = now
+        if now - ads_loaded > 6 * 3600:
+            load_ads()
+            ads_loaded = now
         if now - last_flush >= 60:
             d = dt.date.today().isoformat()
             try:
@@ -362,6 +423,7 @@ def hours_txt(mask):
 
 
 def pages():
+    load_ads()
     try:
         import flow
         company = flow.company
@@ -572,7 +634,7 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
                 m = int(round(secs / 60.0))
                 dur = "1 dk'dan az" if secs < 60 else ("%d dk" % m if m < 60 else "%d sa %d dk" % (m // 60, m % 60))
                 nm = names.get(ip, "")
-                lb = ("%s <span class='mut'>(%s)</span>" % (esc(SITE_NAMES[site]), esc(site))) if site in SITE_NAMES else esc(site)
+                lb = ("%s <span class='mut'>(%s)</span>" % (esc(SITE_NAMES[site]), esc(site))) if site in SITE_NAMES else esc(plain(site))
                 p.append('<tr class="zv%s" data-k="%s"><td>%s</td><td><b>%s</b>%s</td><td class="mut">%s</td><td>%s – %s</td><td class="n"><b>%s</b></td><td class="n">%s</td></tr>'
                          % (" ad" if is_ad(site) else "", esc((nm + " " + ip + " " + site + " " + SITE_NAMES.get(site, "")).lower()),
                             ("<b>%s</b> <span class='mut'>(%s)</span>" % (esc(nm), esc(ip))) if nm else "<b>%s</b>" % esc(ip),
@@ -623,5 +685,7 @@ document.getElementById("zq").oninput=draw;document.getElementById("za").onchang
 if __name__ == "__main__":
     if "--sayfa" in sys.argv:
         pages()
+    elif "--liste" in sys.argv:
+        update_ads()
     else:
         listen()

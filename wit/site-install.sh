@@ -213,6 +213,27 @@ OnUnitActiveSec=5min
 [Install]
 WantedBy=timers.target
 EOF
+  cat > /etc/systemd/system/wit-site-liste.service <<'EOF'
+[Unit]
+Description=WIT reklam/izleme adres listesi guncelleme
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/bin/python3 /opt/wit-report/sitelog.py --liste
+EOF
+  cat > /etc/systemd/system/wit-site-liste.timer <<'EOF'
+[Unit]
+Description=WIT reklam listesi haftada bir
+
+[Timer]
+OnCalendar=Sun *-*-* 04:20:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
   SITE=1
 fi
 
@@ -230,7 +251,9 @@ if [ -n "$HIZ" ]; then
   echo "Ilk hiz testi..."; /usr/bin/python3 /opt/wit-report/speed.py --hepsi || true
 fi
 if [ -n "$SITE" ]; then
-  systemctl enable wit-site.service wit-site-sayfa.timer >/dev/null
+  echo "Reklam/izleme listesi indiriliyor..."; /usr/bin/python3 /opt/wit-report/sitelog.py --liste || true
+  systemctl enable wit-site.service wit-site-sayfa.timer wit-site-liste.timer >/dev/null
+  systemctl start wit-site-liste.timer
   systemctl restart wit-site.service
   systemctl start wit-site-sayfa.timer
 fi
