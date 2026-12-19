@@ -104,6 +104,9 @@ def devices(c):
     try:
         state = json.load(open(STATE))
         first_run = False
+        for v in state.values():  # eski surumde bozuk okunmus Turkce harfler (Ak\ufffdn -> Akın; en sik harf ı)
+            if "\ufffd" in v.get("isim", ""):
+                v["isim"] = v["isim"].replace("\ufffd", "ı")
     except Exception:
         state, first_run = {}, True
     yeni = []
