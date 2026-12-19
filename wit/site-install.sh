@@ -18,7 +18,7 @@ systemctl disable --now nfdump.service 2>/dev/null || true
 
 mkdir -p /opt/wit-report /etc/wit-report /var/lib/wit-report /var/lib/wit-flow
 install -d -m 700 /var/lib/wit-backup
-for f in wsite.py nav.py flow.py canli.py fgt.py notify.py speed.py web.py sitelog.py izle.py haftalik.py kisi.py; do
+for f in wsite.py nav.py flow.py canli.py fgt.py notify.py speed.py web.py sitelog.py izle.py haftalik.py kisi.py engel.py; do
   curl -fsSL "$BASE/$f" -o "/opt/wit-report/$f"
 done
 chmod 755 /opt/wit-report/*.py

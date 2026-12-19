@@ -44,7 +44,7 @@ ARALIK = 20 * 60  # elle hiz testi en fazla 20 dakikada bir
 MUSTERI_SAYFA = {"canli.html", "canli.json", "trafik.html", "siteler.html", "siteler-dun.html", "siteler-7.html",
                  "ziyaretler.html", "ziyaretler-dun.html", "ziyaretler-7.html", "ziyaretler.json", "kameralar.html",
                  "destek.html", "guvenlik-ozet.html", "favicon.ico", "kisiler.html", "zaman.html", "zaman-dun.html",
-                 "zaman-7.html"}
+                 "zaman-7.html", "engeller"}
 ROL_CSS = {"musteri": '[data-rol="tam"]{display:none!important}', "tam": '[data-rol="musteri"]{display:none!important}'}
 
 
@@ -156,6 +156,22 @@ def del_user(name):
     print("Silindi:", name)
     os.system("systemctl restart wit-report-web.service")
 
+
+CSS_ENGEL = """<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Engeller</title><style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#202124;--mut:#6b6f76;--line:#e3e5e8;--y:#f5c400}
+@media(prefers-color-scheme:dark){:root{--bg:#141517;--card:#1e1f22;--ink:#e8e9eb;--mut:#9a9da3;--line:#2c2e32}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:1180px;margin:0 auto;padding:20px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+h2{font-size:17px;margin:22px 0 10px}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:600}td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.mut{color:var(--mut);font-size:13px}
+.bar{height:8px;border-radius:4px;background:var(--y);display:inline-block;vertical-align:middle}
+.tag{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--mut);white-space:nowrap}
+details{border-bottom:1px solid var(--line);padding:6px 0}details summary{cursor:pointer;padding:4px 0}details table{margin:6px 0 10px}
+.per{display:flex;gap:8px;margin:4px 0 14px;flex-wrap:wrap}.per a{padding:7px 14px;border-radius:999px;border:1px solid var(--line);text-decoration:none;color:var(--ink);font-weight:600;background:var(--card)}
+.per a.on{background:#202124;color:#fff;border-color:#202124}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:800px){.grid2{grid-template-columns:1fr}}
+input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font-size:15px;background:var(--card);color:var(--ink);margin-bottom:10px}
+</style></head><body>"""
 
 SESS = {}  # oturum anahtari -> (kullanici, rol, bitis)
 TTL = 12 * 3600
@@ -293,6 +309,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         rol = self._ok()
         if not rol:
             return self._deny()
+        if page == "engeller":
+            return self._engeller(rol)
         if self.path.startswith("/canli"):  # canli sayfaya bakiliyor: olcumu calistir
             try:
                 open(os.path.join(ISTEK, "canli-izleniyor"), "w").close()
@@ -316,6 +334,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._deny()
         if self._page() in ("kisiler", "talep"):
             return self._post_json(self._page())
+        if self._page() == "engel":
+            return self._post_engel()
         if self.path != "/olc":
             return self._text(404, "Yok.")
         son = os.path.join(ISTEK, "son")
@@ -375,6 +395,106 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             f.write(json.dumps({"zaman": time.strftime("%Y-%m-%d %H:%M"), "site": site, "not": note,
                                 "kullanici": user, "ip": self.client_address[0]}, ensure_ascii=False) + "\n")
         return self._text(200, "Talebiniz WIT'e iletildi: %s\nOnaylandıktan sonra uygulanacak." % site)
+
+    def _post_engel(self):
+        if self._ok() != "tam":
+            return self._text(403, "Bu işlem WIT girişi gerektirir.")
+        try:
+            d = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 4096)).decode("utf-8"))
+        except Exception:
+            return self._text(400, "Geçersiz istek.")
+        islem = d.get("islem")
+        if islem not in ("ekle", "kaldir", "reddet"):
+            return self._text(400, "Geçersiz işlem.")
+        with open(os.path.join(ISTEK, "engel-istek.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"zaman": time.strftime("%Y-%m-%d %H:%M:%S"), "islem": islem, "site": str(d.get("site", ""))[:120],
+                                "talep": str(d.get("talep", ""))[:20], "kullanici": self._sess()[1] or ""}, ensure_ascii=False) + "\n")
+        return self._text(200, "İşleme alındı; FortiGate'e 10–20 saniye içinde uygulanır.")
+
+    def _engeller(self, rol):
+        import engel
+        try:
+            dur = json.load(open(os.path.join(ISTEK, "engel-durum.json"), encoding="utf-8"))
+        except Exception:
+            dur = {"engelli": [], "karar": {}, "kurulu": False}
+        talepler = []
+        try:
+            for ln in open(os.path.join(ISTEK, "talepler.jsonl"), encoding="utf-8").read().splitlines()[-200:]:
+                try:
+                    talepler.append(json.loads(ln))
+                except Exception:
+                    pass
+        except OSError:
+            pass
+        engelli = {x["site"] for x in dur.get("engelli", [])}
+        tam = rol == "tam"
+        e = html.escape
+        try:
+            from nav import header
+            nav = header("engeller", time.strftime("%d.%m.%Y %H:%M"), "talepler ve engellenen siteler")
+        except Exception:
+            nav = ""
+        p = [CSS_ENGEL, nav, "<main><style>.bt{border:0;border-radius:999px;padding:6px 14px;font-weight:700;cursor:pointer;margin-right:6px}"
+             ".ok{background:#f5c400}.no{background:#e8eaed}.rm{background:#fde7e9;color:#b3261e}</style>"]
+        p.append('<p class="mut">Engellenmesini istediğiniz siteleri '
+                 'Ziyaretler sayfasındaki 🚫 düğmesiyle talep edebilirsiniz. Talepler WIT tarafından onaylanınca uygulanır.</p>')
+        if dur.get("son"):
+            p.append('<div class="card" style="background:#fff4ce;color:#5c4400">Son işlem: %s <span class="mut">(%s)</span></div>' % (e(dur["son"]), e(dur.get("guncel", ""))))
+        if tam and not dur.get("kurulu"):
+            p.append('<div class="card" style="border-color:#d93025">FortiGate yazma bağlantısı kurulu değil ya da ulaşılamıyor. '
+                     '<code>/etc/wit-report/fortigate-yazma.conf</code> dosyasını kontrol edin. %s</div>' % e(dur.get("hata", "")))
+        bekleyen, seen_b = [], set()
+        for t in talepler:
+            tid = engel.talep_id(t)
+            if tid not in dur.get("karar", {}) and engel.clean_domain(t.get("site")) not in engelli and tid not in seen_b:
+                seen_b.add(tid)
+                bekleyen.append(t)
+        p.append('<h2>Bekleyen talepler</h2><div class="card">')
+        if not bekleyen:
+            p.append('<p class="mut" style="margin:0">Bekleyen talep yok.</p>')
+        else:
+            p.append("<table><tr><th>Tarih</th><th>Site</th><th>Talep eden</th><th>Not</th><th></th></tr>")
+            for t in bekleyen[::-1]:
+                tid, site = engel.talep_id(t), engel.clean_domain(t.get("site")) or t.get("site", "")
+                btn = ('<button class="bt ok" onclick="is(\'ekle\',\'%s\',\'%s\')">Engelle</button><button class="bt no" onclick="is(\'reddet\',\'%s\',\'%s\')">Reddet</button>'
+                       % (e(site), tid, e(site), tid)) if tam else '<span class="mut">WIT onayı bekliyor</span>'
+                p.append("<tr><td class='mut'>%s</td><td><b>%s</b></td><td>%s</td><td class='mut'>%s</td><td>%s</td></tr>"
+                         % (e(t.get("zaman", "")), e(site), e(t.get("kullanici", "")), e(t.get("not", "")), btn))
+            p.append("</table>")
+        p.append("</div><h2>Engellenen siteler</h2><div class='card'>")
+        if tam:
+            p.append('<div style="display:flex;gap:8px;margin-bottom:10px"><input class="q" id="yeni" style="margin:0;max-width:320px" placeholder="site.com (talep olmadan ekle)">'
+                     '<button class="bt ok" onclick="is(\'ekle\',document.getElementById(\'yeni\').value,\'\')">Engelle</button></div>')
+        if not dur.get("engelli"):
+            p.append('<p class="mut" style="margin:0">Panelden engellenmiş site yok.</p>')
+        else:
+            p.append("<table><tr><th>Site</th><th>Ne zaman</th><th>Kim</th><th></th></tr>")
+            for x in dur["engelli"]:
+                p.append("<tr><td><b>%s</b> <span class='mut'>(ve alt adresleri)</span></td><td class='mut'>%s</td><td class='mut'>%s</td><td>%s</td></tr>" % (
+                    e(x["site"]), e(x.get("zaman", "")), e(x.get("kim", "")),
+                    ('<button class="bt rm" onclick="is(\'kaldir\',\'%s\',\'\')">Engeli kaldır</button>' % e(x["site"])) if tam else ""))
+            p.append("</table>")
+        seen, karar = set(), []
+        for t in talepler:
+            tid = engel.talep_id(t)
+            if tid in dur.get("karar", {}) and tid not in seen:
+                seen.add(tid)
+                karar.append((t, dur["karar"][tid]))
+        if karar:
+            p.append("</div><h2>Sonuçlanan talepler</h2><div class='card'><table><tr><th>Talep</th><th>Site</th><th>Sonuç</th><th>Ne zaman</th></tr>")
+            for t, k in karar[::-1][:50]:
+                p.append("<tr><td class='mut'>%s · %s</td><td><b>%s</b></td><td>%s</td><td class='mut'>%s · %s</td></tr>" % (
+                    e(t.get("zaman", "")), e(t.get("kullanici", "")), e(t.get("site", "")), e(k[0]), e(k[1]), e(k[2])))
+            p.append("</table>")
+        p.append("</div></main><script>function is(i,s,t){if(!s)return;if(i!=='reddet'&&!confirm(s+(i==='ekle'?' engellensin mi? Bütün ağda geçerli olur.':' engeli kaldırılsın mı?')))return;"
+                 "fetch('engel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({islem:i,site:s,talep:t})})"
+                 ".then(function(r){return r.text()}).then(function(m){alert(m);setTimeout(function(){location.reload()},15000)})}</script></body></html>")
+        body = "".join(p).replace("</head>", "<style>%s</style></head>" % ROL_CSS[rol], 1).replace("<!--kullanici-->", e(self._sess()[1] or ""), 1).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def _text(self, code, msg):
         self.send_response(code)

@@ -453,11 +453,30 @@ def listen():
                 import threading
                 from notify import telegram
                 threading.Thread(target=telegram, args=(
-                    "🚫 Engelleme talebi (%s)\nSite: %s\nTalep eden: %s%s\nUygulamak için FortiGate'te web/uygulama filtresine eklenmeli." % (
+                    "🚫 Engelleme talebi (%s)\nSite: %s\nTalep eden: %s%s\nOnaylamak için: %s/engeller" % (
                         t.get("zaman", ""), t.get("site", ""), t.get("kullanici", ""),
-                        ("\nNot: " + t["not"]) if t.get("not") else ""),), daemon=True).start()
+                        ("\nNot: " + t["not"]) if t.get("not") else "", wsite.URL.rstrip("/")),), daemon=True).start()
             except Exception:
                 pass
+
+    engel_busy = [False]
+
+    def engel_tick():
+        if engel_busy[0]:
+            return
+        engel_busy[0] = True
+
+        def run():
+            try:
+                import engel
+                from notify import telegram
+                engel.tick(telegram)
+            except Exception as ex:
+                print("engel hatasi:", ex, flush=True)
+            finally:
+                engel_busy[0] = False
+        import threading
+        threading.Thread(target=run, daemon=True).start()
 
     def write_live():
         nowt = time.time()
@@ -579,6 +598,7 @@ def listen():
                     kisi.apply(dhcp)
                     check_talep()
                 write_live()
+                engel_tick()
             except Exception as ex:
                 print("canli yazma hatasi:", ex, flush=True)
             last_live = now

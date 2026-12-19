@@ -23,6 +23,7 @@ PAGES = [
     ("trafik.html#hiz", "Hız testi", "Sağlayıcının saat saat verdiği gerçek hız", None),
     ("cihazlar.html", "Ağdaki cihazlar", "Şu an bağlı olan ve daha önce görülen bütün cihazlar", "tam"),
     ("kisiler.html", "Kişiler", "Cihazlara kişi ve departman adı verin", "sag"),  # menude degil, sagda dugme
+    ("engeller", "Engeller", "Engelleme talepleri ve engellenen siteler", "sag"),
 ]
 
 CSS = """
@@ -90,4 +91,5 @@ def header(active, updated, note="15 dakikada bir yenilenir"):
             '</div></nav><div class="wn-msg" id="wnmsg"></div>%s'
             '<div class="wn-head"><div><h1>%s</h1><p>%s</p></div><div class="wn-time">Güncellendi: <b>%s</b><br>%s</div></div>'
             % (CSS, "index.html" if wsite.DESTEK else "canli.html", logo, "".join(tabs), OLC if wsite.HIZ else "",
-               '<a class="wn-cikis" href="kisiler.html" title="Cihazlara kişi ve departman adı verin">Kişiler</a>' if wsite.SITE else "", JS, html.escape(title), html.escape(desc), html.escape(updated), html.escape(note)))
+               ('<a class="wn-cikis" href="engeller" title="Engeller: engelleme talepleri ve engellenen siteler">🚫</a>'
+                '<a class="wn-cikis" href="kisiler.html" title="Kişiler: cihazlara kişi ve departman adı verin">👥</a>') if wsite.SITE else "", JS, html.escape(title), html.escape(desc), html.escape(updated), html.escape(note)))
