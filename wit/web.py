@@ -160,7 +160,7 @@ TTL = 12 * 3600
 COOKIE = "witoturum"
 
 LOGIN = """<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Giriş – %(site)s</title><style>
+<title>%(site)s-Monitoring</title><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
 font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#202124;color:#202124}
 form{background:#fff;border-radius:16px;padding:32px 30px;width:min(360px,92vw);border-top:6px solid #f5c400;box-shadow:0 10px 40px rgba(0,0,0,.35)}
@@ -169,10 +169,10 @@ label{display:block;font-weight:600;margin:12px 0 6px}input{width:100%%;padding:
 input:focus{outline:2px solid #f5c400;border-color:#f5c400}button{margin-top:20px;width:100%%;padding:12px;border:0;border-radius:999px;
 background:#f5c400;font-weight:800;font-size:16px;cursor:pointer}.e{background:#fde7e9;color:#b3261e;border-radius:10px;padding:9px 12px;margin-bottom:6px;font-weight:600}
 .f{color:#9a9da3;font-size:12.5px;margin-top:16px;text-align:center}</style></head><body>
-<form method="post" action="giris"><div class="l">WIT<span>·</span>İzleme</div><div class="s">%(site)s</div>%(err)s
+<form method="post" action="giris"><div class="l">%(site)s<span>-</span>Monitoring</div><div class="s">Giriş yapın</div>%(err)s
 <input type="hidden" name="d" value="%(d)s"><label for="k">Kullanıcı adı</label><input id="k" name="kullanici" autocomplete="username" autofocus required>
 <label for="p">Şifre</label><input id="p" name="sifre" type="password" autocomplete="current-password" required>
-<button type="submit">Giriş yap</button><div class="f">WIT Bilişim · +90 212 270 20 52</div></form></body></html>"""
+<button type="submit">Giriş yap</button></form></body></html>"""
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
