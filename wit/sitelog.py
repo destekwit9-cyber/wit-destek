@@ -1256,7 +1256,7 @@ document.getElementById("zb").innerHTML=h.length?h.join(""):'<tr><td colspan=6 c
 function yukle(){fetch("ziyaretler.json?"+Date.now()).then(function(r){return r.json()}).then(function(d){D=d.rows;T=d.t;
 document.getElementById("zd").textContent="Canlı · son güncelleme "+d.t.slice(11)+" · "+d.rows.length+" ziyaret";draw()})
 .catch(function(){document.getElementById("zd").textContent="Sunucuya ulaşılamadı, yeniden deneniyor…"})}
-function engelle(site){var n=prompt(site+" sitesinin engellenmesi için WIT'e talep gönderilsin mi?\nİsterseniz bir not yazın (zorunlu değil):","");
+function engelle(site){var n=prompt(site+" sitesinin engellenmesi için WIT'e talep gönderilsin mi?\\nİsterseniz bir not yazın (zorunlu değil):","");
 if(n===null)return;fetch("talep",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({site:site,not:n})})
 .then(function(r){return r.text()}).then(function(t){alert(t)}).catch(function(){alert("Gönderilemedi.")})}
 document.getElementById("zq").oninput=draw;document.getElementById("za").onchange=draw;document.getElementById("zs").onchange=draw;yukle();setInterval(yukle,10000);
