@@ -44,12 +44,47 @@ ALIAS = {
     "googlesyndication.com": "google.com (reklam)", "teams.microsoft.com": "teams", "skype.com": "teams",
     "icloud-content.com": "icloud.com", "aaplimg.com": "apple.com", "mzstatic.com": "apple.com", "cdn-apple.com": "apple.com",
 }
+ADS = set("""
+doubleclick.net googlesyndication.com googleadservices.com google-analytics.com googletagmanager.com googletagservices.com
+2mdn.net adservice.google.com app-measurement.com amazon-adsystem.com cookiebot.com cookielaw.org onetrust.com
+rfihub.com sparteo.com lijit.com seedtag.com creativecdn.com bidswitch.net mediago.io pigeoon.com openx.net simpli.fi
+sascdn.com smartadserver.com media.net rtb-stack.com smartytech.io smartytouch.co admixer.net connectad.io pem-teads.tv
+teads.tv teads.com criteo.com criteo.net taboola.com outbrain.com adnxs.com pubmatic.com rubiconproject.com
+casalemedia.com 3lift.com adsrvr.org adform.net moatads.com scorecardresearch.com quantserve.com quantcount.com
+chartbeat.com chartbeat.net hotjar.com hotjar.io mc.yandex.ru adriver.ru gemius.pl gemius.com
+effectivemeasure.net useinsider.com admatic.com.tr admatic.de adsafeprotected.com doubleverify.com iasds01.com
+everesttech.net demdex.net omtrdc.net adobedtm.com sentry.io nr-data.net newrelic.com onesignal.com pushwoosh.com
+facebook.net connect.facebook.net branch.io adjust.com appsflyer.com segment.io segment.com mixpanel.com
+amplitude.com clarity.ms bat.bing.com adsymptotic.com sharethrough.com yieldmo.com gumgum.com
+33across.com sonobi.com indexww.com richaudience.com smaato.net inmobi.com unrulymedia.com spotxchange.com
+springserve.com stickyadstv.com tremorhub.com adkernel.com advertising.com ads.yahoo.com
+id5-sync.com crwdcntrl.net bluekai.com exelator.com agkn.com tapad.com rlcdn.com liadm.com mathtag.com
+contextweb.com districtm.io e-planning.net adition.com improvedigital.com 360yield.com smilewanted.com
+admanmedia.com adtelligent.com betweendigital.com adhese.com adocean.pl gemius.com.tr refinery89.com
+prebid.org a-mo.net adtrafficquality.google fundingchoicesmessages.google.com imasdk.googleapis.com
+ezoic.net ezodn.com ampproject.org cdn.ampproject.org trustarc.com consensu.org quantcast.com usercentrics.eu
+didomi.io cookie-script.com iubenda.com tiqcdn.com tealiumiq.com permutive.com permutive.app piano.io tinypass.com
+""".split())
+SITE_NAMES = {
+    "tmgrup.com.tr": "Sabah / ATV / A Haber (Turkuvaz)", "iha.com.tr": "İHA", "dha.com.tr": "DHA",
+    "aa.com.tr": "Anadolu Ajansı",
+}
+
+
+def is_ad(site):
+    if site in ADS:
+        return True
+    p = site.split(".")
+    return any(".".join(p[i:]) in ADS for i in range(len(p) - 1))
+
+
 CAT_TR = {
     "Social.Media": "Sosyal medya", "Video/Audio": "Video / müzik", "Collaboration": "İş birliği", "Business": "İş",
     "Cloud.IT": "Bulut hizmeti", "Storage.Backup": "Depolama / yedek", "Web.Client": "Web", "Network.Service": "Ağ servisi",
     "Remote.Access": "Uzaktan erişim", "Email": "E-posta", "Game": "Oyun", "P2P": "P2P (dosya paylaşımı)",
     "Update": "Güncelleme", "General.Interest": "Genel", "Mobile": "Mobil", "Proxy": "Proxy / VPN", "VoIP": "Görüşme",
     "Industrial": "Endüstriyel", "Operational.Technology": "Endüstriyel", "unknown": "",
+    "Network.Service": "",
 }
 
 
@@ -335,6 +370,8 @@ def pages():
                     comp_cache[ip] = ""
             c = comp_cache[ip]
             return (c + " " if c else "") + "(" + ip[:-1] + "x)", True
+        if site in SITE_NAMES:
+            return "%s (%s)" % (SITE_NAMES[site], site), False
         return site, False
 
     def dev(ip):
@@ -367,6 +404,13 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
             agg = days.get(d, ({}, {}, {}, []))[0]
             dd = d[8:10] + "." + d[5:7]
             for (ip, site), r in agg.items():
+                if r[6] == "Ağ servisi":
+                    r = list(r)
+                    r[6] = ""
+                if is_ad(site):
+                    site = "Reklam ve izleme siteleri"
+                    r = list(r)
+                    r[6] = "Reklam / izleme"
                 x = dev_site.setdefault(ip, {}).get(site)
                 if x is None:
                     dev_site[ip][site] = list(r) + [1, (dd + " " + r[3]) if r[3] else dd, (dd + " " + r[4]) if r[4] else dd, [dd]]
@@ -460,14 +504,20 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
             agg, _n, _e, vis = days.get(d, ({}, {}, {}, []))
             for v in vis:
                 cat = (agg.get((v[0], v[3])) or [""] * 8)[6]
+                if cat == "Ağ servisi":
+                    cat = ""
                 rows.append((d, v, cat))
         rows.sort(key=lambda x: (x[0], x[1][1], x[1][2]), reverse=True)
         p = [css.replace("WIT – Siteler", "WIT – Ziyaretler"),
              nav_header("ziyaretler.html", upd, "5 dakikada bir yenilenir"), "<main>"]
         p.append('<div class="per">%s</div>' % "".join(
             '<a href="%s"%s>%s</a>' % (f, ' class="on"' if f == fname else "", esc(t)) for f, t, _ in vspecs))
-        p.append('<div class="card"><input class="q" placeholder="Cihaz adı, IP veya site ara… (ör. instagram, 192.168.2.62)" '
-                 'oninput="var q=this.value.toLowerCase();document.querySelectorAll(\'tr.zv\').forEach(function(e){e.style.display=e.dataset.k.indexOf(q)<0?\'none\':\'\'})">')
+        nad = sum(1 for _d, v, _c in rows if is_ad(v[3]))
+        p.append('<style>tr.ad{display:none}body.ads tr.ad{display:table-row}tr.ad td{opacity:.55}</style>'
+                 '<div class="card"><input class="q" placeholder="Cihaz adı, IP veya site ara… (ör. instagram, 192.168.2.62)" '
+                 'oninput="var q=this.value.toLowerCase();document.querySelectorAll(\'tr.zv\').forEach(function(e){e.style.display=e.dataset.k.indexOf(q)<0?\'none\':\'\'})">'
+                 '<label class="mut" style="display:block;margin:0 0 8px"><input type="checkbox" onchange="document.body.classList.toggle(\'ads\',this.checked)"> '
+                 'Reklam, izleme ve çerez bağlantılarını da göster (%d kayıt gizli)</label>' % nad)
         if not rows:
             p.append('<p class="mut">Bu dönem için henüz ziyaret kaydı yok.</p>')
         else:
@@ -478,10 +528,11 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
                 m = int(round(secs / 60.0))
                 dur = "1 dk'dan az" if secs < 60 else ("%d dk" % m if m < 60 else "%d sa %d dk" % (m // 60, m % 60))
                 nm = names.get(ip, "")
-                p.append('<tr class="zv" data-k="%s"><td>%s</td><td><b>%s</b>%s</td><td class="mut">%s</td><td>%s – %s</td><td class="n"><b>%s</b></td><td class="n">%s</td></tr>'
-                         % (esc((nm + " " + ip + " " + site).lower()),
+                lb = ("%s <span class='mut'>(%s)</span>" % (esc(SITE_NAMES[site]), esc(site))) if site in SITE_NAMES else esc(site)
+                p.append('<tr class="zv%s" data-k="%s"><td>%s</td><td><b>%s</b>%s</td><td class="mut">%s</td><td>%s – %s</td><td class="n"><b>%s</b></td><td class="n">%s</td></tr>'
+                         % (" ad" if is_ad(site) else "", esc((nm + " " + ip + " " + site + " " + SITE_NAMES.get(site, "")).lower()),
                             ("<b>%s</b> <span class='mut'>(%s)</span>" % (esc(nm), esc(ip))) if nm else "<b>%s</b>" % esc(ip),
-                            esc(site), (' <span class="tag">%s</span>' % esc(cat)) if cat else "",
+                            lb, (' <span class="tag">%s</span>' % esc(cat)) if cat else "",
                             d[8:10] + "." + d[5:7] + "." + d[:4], esc(st), "<i>hâlâ açık</i>" if still else esc(en), dur, fmt_b(byt)))
             p.append("</table>")
             if len(rows) > 4000:
