@@ -238,6 +238,18 @@ def load_day(d):
     return agg, j.get("names", {}), j.get("ev", {}), j.get("vis", [])
 
 
+def sec_file(d):
+    return os.path.join(DATA, "guv-%s.json" % d)
+
+
+def load_sec(d):
+    try:
+        j = json.load(open(sec_file(d)))
+        return j.get("ev", []), j.get("cnt", {})
+    except Exception:
+        return [], {}
+
+
 # ---------------------------------------------------------------- dinleyici
 def listen():
     os.makedirs(DATA, exist_ok=True)
@@ -248,6 +260,75 @@ def listen():
     sess = {}  # sid -> [site, app, cat, sent, rcvd, seen]
     today = dt.date.today().isoformat()
     agg, names, ev, vis = load_day(today)
+    sec, seccnt = load_sec(today)
+    sec_alert = {}
+    admin_fail = {}
+
+    def alert(key, text):
+        t0 = time.time()
+        if t0 - sec_alert.get(key, 0) < 3600:
+            return
+        sec_alert[key] = t0
+        try:
+            import threading
+            from notify import telegram
+            threading.Thread(target=telegram, args=(text,), daemon=True).start()
+        except Exception:
+            pass
+
+    def devname(ip):
+        n = dhcp.get(ip) or names.get(ip) or ""
+        return ("%s (%s)" % (n, ip)) if n else ip
+
+    def sec_event(kv):
+        typ, sub = kv.get("type"), kv.get("subtype")
+        src, dst = kv.get("srcip", ""), kv.get("dstip", "")
+        act = kv.get("action", "")
+        kind = name = extra = ""
+        sev = kv.get("severity", kv.get("level", ""))
+        country = ""
+        if typ == "utm" and sub == "ips":
+            name = kv.get("attack") or kv.get("msg", "")
+            kind = "botnet" if kv.get("eventtype") == "botnet" or "botnet" in name.lower() else "saldiri"
+            country = kv.get("srccountry", "") if not lan_ip(src) else kv.get("dstcountry", "")
+            extra = kv.get("ref", "") if kind == "saldiri" else kv.get("hostname", "")
+        elif typ == "utm" and sub == "virus":
+            kind, name = "virus", kv.get("virus", "") or kv.get("msg", "")
+            extra = kv.get("filename", "") or kv.get("url", "")
+            country = kv.get("dstcountry", "")
+        elif typ == "utm" and sub == "app-ctrl" and act in ("block", "reset", "dropped"):
+            kind, name, extra = "uygulama", kv.get("app", ""), kv.get("hostname", "")
+        elif typ == "utm" and sub == "webfilter" and act in ("blocked", "block"):
+            kind, name, extra = "web", kv.get("catdesc", "") or kv.get("hostname", ""), kv.get("hostname", "")
+        elif typ == "event" and sub == "vpn" and act in ("tunnel-up", "tunnel-down"):
+            kind = "vpn"
+            src = kv.get("remip", src)
+            name = kv.get("xauthuser") or kv.get("user") or kv.get("vpntunnel", "")
+            if name in ("N/A", ""):
+                name = kv.get("vpntunnel", "")
+            extra = kv.get("tunnelip", "") or kv.get("assignip", "")
+        elif typ == "event" and sub == "system" and "login" in kv.get("logdesc", "").lower() \
+                and "admin" in kv.get("logdesc", "").lower():
+            kind, name, extra = "yonetici", kv.get("user", ""), kv.get("ui", "")
+            act = kv.get("status", act)
+        if not kind:
+            return
+        seccnt[kind] = seccnt.get(kind, 0) + 1
+        sec.append([time.strftime("%H:%M:%S"), kind, src, dst, country, name[:120], sev, act, extra[:160]])
+        if len(sec) > 5000:
+            del sec[:len(sec) - 5000]
+        if kind == "virus":
+            alert("v" + src + name, "⚠️ Virüs %s: %s\nCihaz: %s\n%s" % ("engellendi" if act in ("blocked", "block") else "bulundu",
+                                                                       name, devname(src), extra))
+        elif kind == "botnet":
+            alert("b" + src, "⚠️ Zararlı (botnet) bağlantı denemesi\nCihaz: %s → %s\n%s" % (devname(src), dst, name))
+        elif kind == "saldiri" and lan_ip(src) and sev in ("high", "critical"):
+            alert("i" + src + name, "⚠️ İç ağdan şüpheli trafik (%s)\nCihaz: %s → %s\n%s" % (sev, devname(src), dst, name))
+        elif kind == "yonetici" and act == "failed":
+            lst = [x for x in admin_fail.get(src, []) if time.time() - x < 600] + [time.time()]
+            admin_fail[src] = lst
+            if len(lst) >= 5:
+                alert("a" + src, "⚠️ FortiGate yönetici girişi: 10 dakikada %d başarısız deneme\nKaynak: %s, kullanıcı: %s" % (len(lst), src, name))
     vis = [v for v in vis if len(v) < 7]  # onceki calismanin acik ziyaret anlik goruntuleri atilir
     last_ev = {}
     vis_open = {}  # (ip, site) -> [baslangic, son, bayt]
@@ -318,10 +399,15 @@ def listen():
         tmp = day_file(today) + ".tmp"
         with open(tmp, "w") as f:
             json.dump({"rows": rows, "names": names, "ev": ev, "vis": snap}, f, ensure_ascii=False, separators=(",", ":"))
+        tmp2 = sec_file(today) + ".tmp"
+        with open(tmp2, "w") as f:
+            json.dump({"cnt": seccnt, "ev": sec}, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp2, sec_file(today))
         os.replace(tmp, day_file(today))
         cut = (dt.date.today() - dt.timedelta(days=wsite.SITE_GUN)).isoformat()
         for fn in os.listdir(DATA):
-            if fn.startswith("gun-") and fn[4:14] < cut:
+            if (fn.startswith("gun-") and fn[4:14] < cut) or \
+                    (fn.startswith("guv-") and fn[4:14] < (dt.date.today() - dt.timedelta(days=30)).isoformat()):
                 os.remove(os.path.join(DATA, fn))
 
     last_live = 0
@@ -358,12 +444,20 @@ def listen():
         except OSError:
             continue
         now = time.time()
+        if data and (b'subtype="ips"' in data or b'subtype="virus"' in data or b'type="event"' in data):
+            try:
+                sec_event({m.group(1): (m.group(3) if m.group(3) is not None else m.group(2))
+                           for m in KV.finditer(data.decode("utf-8", "tr"))})
+            except Exception as ex:
+                print("guvenlik kaydi hatasi:", ex, flush=True)
         if data and (b'type="traffic"' in data or b'subtype="app-ctrl"' in data or b'subtype="webfilter"' in data):
             try:
                 kv = {m.group(1): (m.group(3) if m.group(3) is not None else m.group(2))
                       for m in KV.finditer(data.decode("utf-8", "tr"))}
             except Exception:
                 kv = {}
+            if kv.get("subtype") in ("app-ctrl", "webfilter") and kv.get("action") in ("block", "blocked", "reset", "dropped"):
+                sec_event(kv)
             sid = kv.get("sessionid")
             src = kv.get("srcip", "")
             if sid and lan_ip(src) and src != SELF_IP and kv.get("dstintf") in wsite.WAN:
@@ -448,6 +542,7 @@ def listen():
                 print("yazma hatasi:", ex, flush=True)
             if d != today:  # gun degisti
                 today, agg, ev, vis = d, {}, {}, []
+                sec, seccnt = [], {}
                 vis_open.clear()
                 last_ev.clear()
             for k in [k for k, v in sess.items() if now - v[5] > 1800]:
@@ -706,6 +801,124 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
             if len(rows) > 4000:
                 p.append('<p class="mut">En yeni 4000 ziyaret gösteriliyor (toplam %d).</p>' % len(rows))
         p.append('</div><p class="mut">%s</p></main></body></html>' % VIS_NOTE)
+        tmp = os.path.join(OUT_DIR, "." + fname + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("".join(p))
+        os.replace(tmp, os.path.join(OUT_DIR, fname))
+
+    sec_pages(css, nav_header, names, company, upd)
+
+
+KIND_TR = {"saldiri": "Saldırı (IPS)", "botnet": "Botnet / zararlı bağlantı", "virus": "Virüs",
+           "uygulama": "Engellenen uygulama", "web": "Engellenen site", "vpn": "VPN bağlantısı",
+           "yonetici": "FortiGate yönetici girişi"}
+ACT_TR = {"dropped": "engellendi", "reset": "engellendi", "blocked": "engellendi", "block": "engellendi",
+          "detected": "tespit edildi", "pass": "geçti", "pass_session": "geçti", "tunnel-up": "bağlandı",
+          "tunnel-down": "ayrıldı", "success": "başarılı", "failed": "BAŞARISIZ", "login": "giriş"}
+
+
+def sec_pages(css, nav_header, names, company, upd):
+    td = dt.date.today()
+    specs = [("guvenlik.html", "Bugün (%s)" % td.strftime("%d.%m"), 1), ("guvenlik-7.html", "Son 7 gün", 7),
+             ("guvenlik-30.html", "Son 30 gün", 30)]
+    cache = {}
+
+    def comp(ip):
+        if ip not in cache:
+            try:
+                cache[ip] = company(ip) or ""
+            except Exception:
+                cache[ip] = ""
+        return cache[ip]
+
+    def who(ip):
+        if lan_ip(ip) or ip.startswith(("192.168.", "10.", "172.")):
+            n = names.get(ip)
+            return ("<b>%s</b> <span class='mut'>(%s)</span>" % (esc(n), esc(ip))) if n else "<b>%s</b>" % esc(ip)
+        c = comp(ip)
+        return "%s%s" % (esc(ip), (" <span class='mut'>%s</span>" % esc(c)) if c else "")
+
+    for fname, title, ndays in specs:
+        evs, cnt = [], {}
+        for i in range(ndays - 1, -1, -1):
+            d = (td - dt.timedelta(days=i)).isoformat()
+            e, c = load_sec(d)
+            dd = d[8:10] + "." + d[5:7] + "." + d[:4]
+            evs += [[dd] + x for x in e]
+            for k, v in c.items():
+                cnt[k] = cnt.get(k, 0) + v
+        p = [css.replace("WIT – Siteler", "WIT – Güvenlik"), nav_header("guvenlik.html", upd, "5 dakikada bir yenilenir"), "<main>"]
+        p.append('<div class="per">%s</div>' % "".join(
+            '<a href="%s"%s>%s</a>' % (f, ' class="on"' if f == fname else "", esc(t)) for f, t, _ in specs))
+        # kartlar
+        att = [x for x in evs if x[2] == "saldiri"]
+        blocked = sum(1 for x in att if x[8] in ("dropped", "reset", "blocked", "block"))
+        adm_fail = sum(1 for x in evs if x[2] == "yonetici" and x[8] == "failed")
+        cards = [("Engellenen saldırı", blocked, "İnternetten gelen saldırı denemeleri"),
+                 ("Virüs", cnt.get("virus", 0), "İndirilen dosyalarda / e-postada"),
+                 ("Botnet / zararlı", cnt.get("botnet", 0), "Zararlı sunuculara bağlanma denemesi"),
+                 ("Engellenen uygulama / site", cnt.get("uygulama", 0) + cnt.get("web", 0), "Kurallara takılan"),
+                 ("Başarısız yönetici girişi", adm_fail, "FortiGate şifre denemeleri"),
+                 ("VPN bağlantısı", sum(1 for x in evs if x[2] == "vpn" and x[8] == "tunnel-up"), "Dışarıdan bağlananlar")]
+        p.append('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:14px">')
+        for t, n, d in cards:
+            warn = n and t in ("Virüs", "Botnet / zararlı", "Başarısız yönetici girişi")
+            p.append('<div class="card" style="margin:0%s"><div class="mut">%s</div><div style="font-size:28px;font-weight:700">%d</div><div class="mut">%s</div></div>'
+                     % (";border-color:#d93025" if warn else "", esc(t), n, esc(d)))
+        p.append("</div>")
+        # dikkat
+        imp = [x for x in evs if x[2] in ("virus", "botnet") or (x[2] == "saldiri" and lan_ip(x[3]))
+               or (x[2] == "yonetici" and x[8] == "failed")]
+        p.append('<h2>Dikkat gerektirenler</h2><div class="card">')
+        if not imp:
+            p.append('<p class="mut" style="margin:0">✅ Bu dönemde virüs, zararlı bağlantı, iç ağdan saldırı ya da başarısız yönetici girişi yok.</p>')
+        else:
+            p.append('<table><tr><th>Tarih</th><th>Saat</th><th>Tür</th><th>Cihaz / kaynak</th><th>Ayrıntı</th><th>Sonuç</th></tr>')
+            for x in imp[::-1][:200]:
+                p.append('<tr><td class="mut">%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s<br><span class="mut">%s</span></td><td>%s</td></tr>'
+                         % (x[0], x[1][:5], esc(KIND_TR.get(x[2], x[2])), who(x[3]), esc(x[6]), esc(x[9]),
+                            esc(ACT_TR.get(x[8], x[8]))))
+            p.append("</table>")
+        p.append("</div>")
+        # saldirilar
+        if att:
+            by = {}
+            for x in att:
+                k = x[6] or "?"
+                b = by.setdefault(k, [0, {}, {}, x[7]])
+                b[0] += 1
+                b[1][x[5] or "?"] = b[1].get(x[5] or "?", 0) + 1
+                a = ACT_TR.get(x[8], x[8])
+                b[2][a] = b[2].get(a, 0) + 1
+            p.append('<h2>En sık saldırı türleri</h2><div class="card"><table><tr><th>Saldırı</th><th class="n">Sayı</th><th>Önem</th><th>Ülkeler</th><th>Sonuç</th></tr>')
+            for k, (n, cs, acts, sev) in sorted(by.items(), key=lambda kv: -kv[1][0])[:25]:
+                p.append('<tr><td>%s</td><td class="n">%d</td><td class="mut">%s</td><td class="mut">%s</td><td class="mut">%s</td></tr>'
+                         % (esc(k), n, esc(sev), esc(", ".join("%s %d" % c for c in sorted(cs.items(), key=lambda c: -c[1])[:4])),
+                            esc(", ".join("%s %d" % a for a in acts.items()))))
+            p.append("</table></div>")
+            ips = {}
+            for x in att:
+                if not lan_ip(x[3]):
+                    ips[x[3]] = ips.get(x[3], [0, x[5]])
+                    ips[x[3]][0] += 1
+            if ips:
+                p.append('<h2>En çok saldıran adresler</h2><div class="card"><table><tr><th>Adres</th><th>Ülke</th><th class="n">Deneme</th></tr>')
+                for ip, (n, c) in sorted(ips.items(), key=lambda kv: -kv[1][0])[:20]:
+                    p.append('<tr><td>%s</td><td class="mut">%s</td><td class="n">%d</td></tr>' % (who(ip), esc(c), n))
+                p.append("</table></div>")
+        for kind, baslik, cols in (("vpn", "VPN bağlantıları", "Kullanıcı / tünel"), ("yonetici", "FortiGate yönetici girişleri", "Kullanıcı"),
+                                   ("uygulama", "Engellenen uygulamalar", "Uygulama"), ("web", "Engellenen siteler", "Kategori / site")):
+            lst = [x for x in evs if x[2] == kind]
+            if not lst:
+                continue
+            p.append('<h2>%s</h2><div class="card"><table><tr><th>Tarih</th><th>Saat</th><th>%s</th><th>Kaynak</th><th>Ayrıntı</th><th>Durum</th></tr>' % (baslik, cols))
+            for x in lst[::-1][:150]:
+                p.append('<tr><td class="mut">%s</td><td>%s</td><td><b>%s</b></td><td>%s</td><td class="mut">%s</td><td>%s</td></tr>'
+                         % (x[0], x[1][:5], esc(x[6]), who(x[3]), esc(x[9]), esc(ACT_TR.get(x[8], x[8]))))
+            p.append("</table></div>")
+        p.append('<p class="mut">Kaynak: FortiGate saldırı önleme (IPS), virüs tarama, uygulama kontrolü ve sistem kayıtları. '
+                 'İnternetten gelen otomatik tarama ve saldırı denemeleri her şirkette olağandır; "engellendi" olanlar FortiGate tarafından durdurulmuştur. '
+                 'Virüs, botnet ve tekrarlanan başarısız yönetici girişleri Telegram ile bildirilir. Kayıtlar 30 gün saklanır.</p></main></body></html>')
         tmp = os.path.join(OUT_DIR, "." + fname + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             f.write("".join(p))
