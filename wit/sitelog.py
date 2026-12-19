@@ -21,6 +21,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import wsite  # noqa: E402
+import kisi  # noqa: E402
 
 DATA = os.environ.get("WIT_SITE_DIR", "/var/lib/wit-site")
 OUT_DIR = os.environ.get("WIT_OUT_DIR", "/var/lib/wit-report")
@@ -98,6 +99,8 @@ def pretty(site):
     site = plain(site)
     if site != site.lower():
         parts = site.replace("_", " ").split(".")
+        if len(parts) == 2 and parts[1] in ("Web", "Desktop", "Mobile", "Messenger", "Business", "Music", "TV", "Video"):
+            return " ".join(parts)
         return parts[-1] + (" (" + " ".join(parts[:-1]) + ")" if len(parts) > 1 else "") if len(parts) == 2 else " ".join(parts)
     return site
 
@@ -120,6 +123,7 @@ SITE_NAMES = {
 
 
 AD_FILE = os.path.join(DATA, "reklam-listesi.txt")
+TALEP = os.environ.get("WIT_TALEP", "/var/lib/wit-istek/talepler.jsonl")
 AD_URLS = [  # haftada bir indirilir (sitelog.py --liste)
     ("StevenBlack", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"),
     ("HaGeZi Pro", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt"),
@@ -417,6 +421,43 @@ def listen():
 
     last_live = 0
     dhcp = {}
+    talep_ofs = [0]
+    try:
+        talep_ofs[0] = int(open(os.path.join(DATA, "talep-ofs")).read())
+    except Exception:
+        try:
+            talep_ofs[0] = os.path.getsize(TALEP)
+        except OSError:
+            pass
+
+    def check_talep():
+        try:
+            size = os.path.getsize(TALEP)
+        except OSError:
+            return
+        if size < talep_ofs[0]:
+            talep_ofs[0] = 0
+        if size == talep_ofs[0]:
+            return
+        with open(TALEP, encoding="utf-8") as f:
+            f.seek(talep_ofs[0])
+            lines = f.read().splitlines()
+            talep_ofs[0] = f.tell()
+        open(os.path.join(DATA, "talep-ofs"), "w").write(str(talep_ofs[0]))
+        for ln in lines[-10:]:
+            try:
+                t = json.loads(ln)
+            except Exception:
+                continue
+            try:
+                import threading
+                from notify import telegram
+                threading.Thread(target=telegram, args=(
+                    "🚫 Engelleme talebi (%s)\nSite: %s\nTalep eden: %s%s\nUygulamak için FortiGate'te web/uygulama filtresine eklenmeli." % (
+                        t.get("zaman", ""), t.get("site", ""), t.get("kullanici", ""),
+                        ("\nNot: " + t["not"]) if t.get("not") else ""),), daemon=True).start()
+            except Exception:
+                pass
 
     def write_live():
         nowt = time.time()
@@ -535,6 +576,8 @@ def listen():
                         dhcp = json.load(open(os.path.join(OUT_DIR, "dhcp.json")))
                     except Exception:
                         dhcp = {"": ""}
+                    kisi.apply(dhcp)
+                    check_talep()
                 write_live()
             except Exception as ex:
                 print("canli yazma hatasi:", ex, flush=True)
@@ -612,6 +655,7 @@ def pages():
     for _a, nm, _e, _v in days.values():
         for k, v in nm.items():
             names.setdefault(k, v)
+    dept = kisi.apply(names)
     comp_cache = {}
 
     def label(site):
@@ -815,6 +859,8 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
         os.replace(tmp, os.path.join(OUT_DIR, fname))
 
     sec_pages(css, nav_header, names, company, upd)
+    kisiler_page(css, nav_header, upd)
+    zaman_pages(css, nav_header, names, dept, days, upd)
 
 
 KIND_TR = {"saldiri": "Saldırı (IPS)", "botnet": "Botnet / zararlı bağlantı", "virus": "Virüs",
@@ -982,12 +1028,191 @@ def sec_summary(css, nav_header, names, upd):
     os.replace(tmp, os.path.join(OUT_DIR, "guvenlik-ozet.html"))
 
 
+ZAMAN_KAT = ["Sosyal medya", "Video / müzik", "Alışveriş", "Haber", "Oyun / bahis", "Mesajlaşma"]
+SITE_KAT = {}
+for _k, _v in {
+    "Sosyal medya": "instagram.com facebook.com tiktok.com x.com twitter.com snapchat.com reddit.com pinterest.com threads.net "
+                    "eksisozluk.com tumblr.com vk.com quora.com Facebook Instagram TikTok Twitter Snapchat Reddit Pinterest",
+    "Video / müzik": "youtube.com netflix.com twitch.tv dailymotion.com blutv.com exxen.com disneyplus.com primevideo.com "
+                     "puhutv.com gain.tv tabii.com spotify.com music.apple.com deezer.com soundcloud.com mubi.com tod.tv "
+                     "YouTube Netflix Spotify Twitch",
+    "Alışveriş": "trendyol.com hepsiburada.com amazon.com.tr amazon.com n11.com sahibinden.com dolap.com temu.com "
+                 "aliexpress.com letgo.com ciceksepeti.com shein.com teknosa.com vatanbilgisayar.com "
+                 "mediamarkt.com.tr boyner.com.tr lcw.com koton.com defacto.com.tr getir.com yemeksepeti.com",
+    "Haber": "sozcu.com.tr hurriyet.com.tr tmgrup.com.tr sabah.com.tr milliyet.com.tr haberturk.com ntv.com.tr cnnturk.com "
+             "mynet.com.tr mynet.com onedio.com ensonhaber.com halktv.com.tr cumhuriyet.com.tr t24.com.tr bbc.com "
+             "sondakika.com haberler.com aa.com.tr trthaber.com yenisafak.com posta.com.tr fotomac.com.tr fanatik.com.tr "
+             "sporx.com ajansspor.com",
+    "Oyun / bahis": "steampowered.com steamcommunity.com epicgames.com roblox.com ea.com riotgames.com nesine.com "
+                    "bilyoner.com misli.com iddaa.com Steam Roblox",
+    "Mesajlaşma": "whatsapp.com telegram.org discord.com WhatsApp Telegram Discord",
+}.items():
+    for _s in _v.split():
+        SITE_KAT[_s] = _k
+APPCAT_KAT = {"Sosyal medya": "Sosyal medya", "Video / müzik": "Video / müzik", "Oyun": "Oyun / bahis"}
+
+
+def site_kat(site, cat=""):
+    p = plain(site)
+    if p in SITE_KAT:
+        return SITE_KAT[p]
+    if p != p.lower():  # uygulama adi: "WhatsApp.Web", "Facebook.Messenger" -> ilk parca
+        first = p.split(".")[0]
+        if first in SITE_KAT:
+            return SITE_KAT[first]
+    return APPCAT_KAT.get(cat, "")
+
+
+def mesai():
+    """site.conf: mesai = 08:30-18:00 (hafta ici). Hafta sonu tamamen mesai disi."""
+    v = "08:30-18:00"
+    try:
+        for ln in open(wsite.CONF, encoding="utf-8"):
+            k, _, val = ln.partition("=")
+            if k.strip().lower() == "mesai" and "-" in val:
+                v = val.strip()
+    except OSError:
+        pass
+    a, b = v.split("-", 1)
+    return a.strip(), b.strip()
+
+
+def fmt_min(sec):
+    m = int(round(sec / 60.0))
+    if m == 0:
+        return "—"
+    return "%d dk" % m if m < 60 else "%d sa %02d dk" % (m // 60, m % 60)
+
+
+def zaman_data(dlist, days, names, dept):
+    ma, mb = mesai()
+    per = {}
+    for d in dlist:
+        agg, _n, _e, vis = days.get(d, ({}, {}, {}, []))
+        hafta_sonu = dt.date.fromisoformat(d).weekday() >= 5
+        for v in vis:
+            ip, st, en, site, byt, secs = v[:6]
+            if ip == SELF_IP or is_ad(site) or secs < 60:
+                continue
+            cat = (agg.get((ip, site)) or [""] * 8)[6]
+            k = site_kat(site, cat)
+            if not k:
+                continue
+            who = names.get(ip) or ip
+            x = per.setdefault(who, {"_dep": dept.get(ip, ""), "_disi": 0, "_site": {}, "_ip": set()})
+            x[k] = x.get(k, 0) + secs
+            x["_ip"].add(ip)
+            lb = SITE_NAMES.get(site) or pretty(site)
+            x["_site"][lb] = x["_site"].get(lb, 0) + secs
+            if hafta_sonu or not (ma <= st < mb):
+                x["_disi"] += secs
+    return per
+
+
+def zaman_pages(css, nav_header, names, dept, days, upd):
+    td = dt.date.today()
+    ma, mb = mesai()
+    yest = (td - dt.timedelta(days=1)).isoformat()
+    specs = [("zaman.html", "Bugün (%s)" % td.strftime("%d.%m"), [td.isoformat()]),
+             ("zaman-dun.html", "Dün (%s.%s)" % (yest[8:10], yest[5:7]), [yest]),
+             ("zaman-7.html", "Son %d gün" % wsite.SITE_GUN, sorted(days))]
+    for fname, title, dlist in specs:
+        per = zaman_data(dlist, days, names, dept)
+        p = [css.replace("WIT – Siteler", "Zaman kullanımı"), nav_header("zaman.html", upd, "5 dakikada bir yenilenir"), "<main>"]
+        p.append('<div class="per">%s</div>' % "".join(
+            '<a href="%s"%s>%s</a>' % (f, ' class="on"' if f == fname else "", esc(t)) for f, t, _ in specs))
+        p.append('<p class="mut" style="margin:-4px 0 12px">Kişi adlarını ve departmanları <a href="kisiler.html">Kişiler</a> sayfasından verebilirsiniz. '
+                 'Mesai: hafta içi %s–%s.</p>' % (ma, mb))
+        if not per:
+            p.append('<div class="card">Bu dönem için kayıt yok.</div>')
+        else:
+            tot = lambda x: sum(x.get(k, 0) for k in ZAMAN_KAT)  # noqa: E731
+            rows = sorted(per.items(), key=lambda kv: -tot(kv[1]))
+            deps = {}
+            for who, x in rows:
+                dd = deps.setdefault(x["_dep"] or "—", {})
+                for k in ZAMAN_KAT + ["_disi"]:
+                    dd[k] = dd.get(k, 0) + x.get(k, 0)
+                dd["_n"] = dd.get("_n", 0) + 1
+            head = "".join('<th class="n">%s</th>' % esc(k) for k in ZAMAN_KAT)
+            if len(deps) > 1 or "—" not in deps:
+                p.append('<h2>Departmanlar</h2><div class="card"><table><tr><th>Departman</th><th class="n">Kişi</th>%s<th class="n">Mesai dışı</th></tr>' % head)
+                for dname, dd in sorted(deps.items(), key=lambda kv: -sum(kv[1].get(k, 0) for k in ZAMAN_KAT)):
+                    p.append('<tr><td><b>%s</b></td><td class="n">%d</td>%s<td class="n mut">%s</td></tr>' % (
+                        esc(dname), dd["_n"], "".join('<td class="n">%s</td>' % fmt_min(dd.get(k, 0)) for k in ZAMAN_KAT), fmt_min(dd["_disi"])))
+                p.append("</table></div>")
+            p.append('<h2>Kişi kişi</h2><div class="card"><p class="mut" style="margin-top:0">Bir kişiye tıklayınca en çok zaman geçirdiği siteler açılır.</p>'
+                     '<table><tr><th>Kişi / cihaz</th><th>Departman</th>%s<th class="n">Toplam</th><th class="n">Mesai dışı</th></tr>' % head)
+            for who, x in rows:
+                det = "".join('<div class="mut">%s — %s</div>' % (esc(sname), fmt_min(sec))
+                              for sname, sec in sorted(x["_site"].items(), key=lambda kv: -kv[1])[:10])
+                ipnote = ", ".join(sorted(x["_ip"])) if who not in x["_ip"] else ""
+                p.append('<tr><td><details><summary><b>%s</b>%s</summary>%s</details></td><td class="mut">%s</td>%s<td class="n"><b>%s</b></td><td class="n mut">%s</td></tr>' % (
+                    esc(who), (" <span class='mut'>(%s)</span>" % esc(ipnote)) if ipnote else "", det, esc(x["_dep"]),
+                    "".join('<td class="n">%s</td>' % fmt_min(x.get(k, 0)) for k in ZAMAN_KAT), fmt_min(tot(x)), fmt_min(x["_disi"])))
+            p.append("</table></div>")
+        p.append('<p class="mut">Süreler, sitenin bağlantısının açık kaldığı süreye göre yaklaşık hesaplanır; arka planda açık bırakılan sekme ya da uygulama da sayılır, '
+                 'aynı anda açık iki site ayrı ayrı sayılabilir. 1 dakikadan kısa bağlantılar ve reklamlar sayılmaz. Kategoriler bilinen sitelere göre belirlenir; '
+                 'iş için kullanılan siteler (e-posta, Office, bankalar vb.) bu tabloya girmez. Çalışanların bu izlemeden haberdar edilmesi (KVKK) işverenin sorumluluğundadır.</p></main></body></html>')
+        tmp = os.path.join(OUT_DIR, "." + fname + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("".join(p))
+        os.replace(tmp, os.path.join(OUT_DIR, fname))
+
+
+def kisiler_page(css, nav_header, upd):
+    try:
+        st = json.load(open(kisi.STATE))
+    except Exception:
+        st = {}
+    k = kisi.raw()
+    lim = (dt.datetime.now() - dt.timedelta(days=30)).isoformat()
+    devs = []
+    for mac, d in st.items():
+        ip = d.get("ip", "")
+        if d.get("son", "") < lim or not ip or not lan_ip(ip) or ip == SELF_IP:
+            continue
+        devs.append((ip, mac, d.get("isim", ""), d.get("son", "")[:16].replace("T", " ")))
+    devs.sort(key=lambda x: tuple(int(q) for q in x[0].split(".")))
+    deps = sorted({v[1] for v in k.values() if v[1]})
+    p = [css.replace("WIT – Siteler", "Kişiler").replace('<meta http-equiv="refresh" content="300">', ""),
+         nav_header("kisiler.html", upd, "son 30 günde görülen cihazlar"), "<main>"]
+    p.append('<style>.ki{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:8px;font-size:14px;background:var(--card);color:var(--ink)}'
+             '.kay{background:#f5c400;border:0;border-radius:999px;padding:10px 22px;font-weight:800;font-size:15px;cursor:pointer;color:#202124}'
+             '.bar2{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px}</style>')
+    p.append('<div class="bar2"><button class="kay" onclick="kaydet()">💾 Kaydet</button><span id="km" class="mut">'
+             'Cihazlara kişi ve departman adı verin; raporlar bu adlarla görünür (en geç 5 dakika içinde).</span>'
+             '<input class="q" style="max-width:280px;margin:0" placeholder="Ara…" oninput="var q=this.value.toLowerCase();'
+             'document.querySelectorAll(\'tr.kr\').forEach(function(e){e.style.display=e.dataset.k.indexOf(q)<0?\'none\':\'\'})"></div>')
+    p.append('<datalist id="depl">%s</datalist>' % "".join('<option value="%s">' % esc(x) for x in deps))
+    p.append('<div class="card"><table><tr><th>Cihaz adı (ağdaki)</th><th>IP</th><th>Son görülme</th><th style="width:28%">Kişi adı</th><th style="width:22%">Departman</th></tr>')
+    for ip, mac, host, son in devs:
+        ad, dep = k.get(mac) or k.get(ip) or ["", ""]
+        p.append('<tr class="kr" data-k="%s" data-mac="%s"><td><b>%s</b><div class="mut">%s</div></td><td>%s</td><td class="mut">%s</td>'
+                 '<td><input class="ki ad" maxlength="60" value="%s" placeholder="ör. Ahmet Yılmaz"></td>'
+                 '<td><input class="ki dep" maxlength="40" list="depl" value="%s" placeholder="ör. Muhasebe"></td></tr>'
+                 % (esc((host + " " + ip + " " + ad + " " + dep).lower()), esc(mac), esc(host or "(adsız cihaz)"), esc(mac),
+                    esc(ip), esc(son), esc(ad), esc(dep)))
+    p.append('</table></div><p class="mut">Ad, cihazın donanım adresine (MAC) bağlanır; cihazın IP adresi değişse de kişi adı onunla kalır. '
+             'Telefonlar gizlilik için zaman zaman farklı adres kullanabilir; bu durumda aynı telefon listede yeni bir satır olarak görünür.</p></main>')
+    p.append("""<script>
+function kaydet(){var d={};document.querySelectorAll("tr.kr").forEach(function(r){var a=r.querySelector(".ad").value.trim(),
+b=r.querySelector(".dep").value.trim();if(a||b)d[r.dataset.mac]=[a,b]});var m=document.getElementById("km");m.textContent="Kaydediliyor…";
+fetch("kisiler",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(d)}).then(function(r){return r.text()})
+.then(function(t){m.textContent=t}).catch(function(){m.textContent="Kaydedilemedi."})}
+</script></body></html>""")
+    tmp = os.path.join(OUT_DIR, ".kisiler.html.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("".join(p))
+    os.replace(tmp, os.path.join(OUT_DIR, "kisiler.html"))
+
+
 VIS_NOTE = ('Bir ziyaret: aynı cihazın aynı siteyle aralıksız bağlantısı; 5 dakikadan uzun ara verilirse yeni ziyaret sayılır. '
             '"Kaldığı süre" bağlantının açık kaldığı süredir; arka planda açık bırakılan sekme ya da uygulama da süreye dahildir. '
             'Bağlantı kapanınca ya da 2 dakikada bir (uzun bağlantılar) listeye düşer. '
             'Çok kısa ve küçük bağlantılar (30 sn ve 20 KB altı) listelenmez. Şifreli bağlantılarda yalnızca sitenin adı görülür; açılan sayfalar ve içerik kaydedilmez.')
 
-LIVE_HTML = """<style>tr.ad td{opacity:.55}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#1e8e3e;margin-right:6px;animation:b 1.6s infinite}@keyframes b{50%{opacity:.25}}</style>
+LIVE_HTML = """<style>tr.ad td{opacity:.55}.eng{border:0;background:none;cursor:pointer;opacity:.35;font-size:13px;padding:0 4px}tr:hover .eng{opacity:1}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#1e8e3e;margin-right:6px;animation:b 1.6s infinite}@keyframes b{50%{opacity:.25}}</style>
 <div class="card"><p class="mut" style="margin-top:0"><span class="dot"></span><span id="zd">Bağlanıyor…</span></p>
 <input class="q" id="zq" placeholder="Cihaz adı, IP veya site ara… (ör. instagram, 192.168.2.62)">
 <label class="mut" style="display:block;margin:0 0 8px"><input type="checkbox" id="za"> Reklam, izleme ve çerez bağlantılarını da göster (<span id="zn">0</span> kayıt gizli)</label>
@@ -1005,12 +1230,15 @@ D.forEach(function(r){if(r[10])n++;else if(r[11])m++;if(r[10]&&!a)return;if(r[11
 var k=(r[1]+" "+r[0]+" "+r[2]+" "+r[3]).toLowerCase();if(q&&k.indexOf(q)<0)return;if(h.length>=1500)return;
 h.push('<tr'+(r[10]||r[11]?' class="ad"':'')+'><td>'+(r[1]?'<b>'+e(r[1])+'</b> <span class="mut">('+e(r[0])+')</span>':'<b>'+e(r[0])+'</b>')+'</td><td><b>'+
 (r[3]?e(r[3])+'</b> <span class="mut">('+e(r[2])+')</span>':e(r[2])+'</b>')+(r[4]?' <span class="tag">'+e(r[4])+'</span>':'')+
-'</td><td class="mut">'+tar+'</td><td>'+e(r[5])+' – '+(r[9]?'<i>hâlâ açık</i>':e(r[6]))+'</td><td class="n"><b>'+du(r[7])+'</b></td><td class="n">'+fb(r[8])+'</td></tr>')});
+' <button class="eng" title="Bu siteyi engelleme talebi gönder" data-s="'+e(r[2])+'" onclick="engelle(this.dataset.s)">🚫</button></td><td class="mut">'+tar+'</td><td>'+e(r[5])+' – '+(r[9]?'<i>hâlâ açık</i>':e(r[6]))+'</td><td class="n"><b>'+du(r[7])+'</b></td><td class="n">'+fb(r[8])+'</td></tr>')});
 document.getElementById("zn").textContent=n;document.getElementById("zm").textContent=m;
 document.getElementById("zb").innerHTML=h.length?h.join(""):'<tr><td colspan=6 class="mut">Kayıt yok.</td></tr>'}
 function yukle(){fetch("ziyaretler.json?"+Date.now()).then(function(r){return r.json()}).then(function(d){D=d.rows;T=d.t;
 document.getElementById("zd").textContent="Canlı · son güncelleme "+d.t.slice(11)+" · "+d.rows.length+" ziyaret";draw()})
 .catch(function(){document.getElementById("zd").textContent="Sunucuya ulaşılamadı, yeniden deneniyor…"})}
+function engelle(site){var n=prompt(site+" sitesinin engellenmesi için WIT'e talep gönderilsin mi?\nİsterseniz bir not yazın (zorunlu değil):","");
+if(n===null)return;fetch("talep",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({site:site,not:n})})
+.then(function(r){return r.text()}).then(function(t){alert(t)}).catch(function(){alert("Gönderilemedi.")})}
 document.getElementById("zq").oninput=draw;document.getElementById("za").onchange=draw;document.getElementById("zs").onchange=draw;yukle();setInterval(yukle,10000);
 </script>"""
 

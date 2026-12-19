@@ -16,6 +16,7 @@ import functools
 import getpass
 import hashlib
 import hmac
+import json
 import html
 import http.server
 import os
@@ -42,7 +43,8 @@ ARALIK = 20 * 60  # elle hiz testi en fazla 20 dakikada bir
 
 MUSTERI_SAYFA = {"canli.html", "canli.json", "trafik.html", "siteler.html", "siteler-dun.html", "siteler-7.html",
                  "ziyaretler.html", "ziyaretler-dun.html", "ziyaretler-7.html", "ziyaretler.json", "kameralar.html",
-                 "destek.html", "guvenlik-ozet.html", "favicon.ico"}
+                 "destek.html", "guvenlik-ozet.html", "favicon.ico", "kisiler.html", "zaman.html", "zaman-dun.html",
+                 "zaman-7.html"}
 ROL_CSS = {"musteri": '[data-rol="tam"]{display:none!important}', "tam": '[data-rol="musteri"]{display:none!important}'}
 
 
@@ -312,6 +314,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._do_login()
         if not self._ok():
             return self._deny()
+        if self._page() in ("kisiler", "talep"):
+            return self._post_json(self._page())
         if self.path != "/olc":
             return self._text(404, "Yok.")
         son = os.path.join(ISTEK, "son")
@@ -328,6 +332,49 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except OSError as e:
             return self._text(500, "Ölçüm başlatılamadı: %s" % e)
         return self._text(200, "Ölçüm başladı. Hatlar yaklaşık 1 dakikada ölçülür, sayfa kendiliğinden yenilenecek.")
+
+    def _post_json(self, what):
+        try:
+            ln = int(self.headers.get("Content-Length", 0))
+            if ln > 300_000:
+                return self._text(413, "Çok büyük.")
+            d = json.loads(self.rfile.read(ln).decode("utf-8"))
+        except Exception:
+            return self._text(400, "Geçersiz istek.")
+        user = self._sess()[1] or ""
+        if what == "kisiler":
+            if not isinstance(d, dict):
+                return self._text(400, "Geçersiz istek.")
+            out = {}
+            for k, v in d.items():
+                if not (re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", str(k)) or re.fullmatch(r"\d+\.\d+\.\d+\.\d+", str(k))):
+                    continue
+                if isinstance(v, list) and len(v) == 2:
+                    a, b = str(v[0]).strip()[:60], str(v[1]).strip()[:40]
+                    if a or b:
+                        out[str(k)] = [a, b]
+            tmp = os.path.join(ISTEK, ".kisiler.json.tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(out, f, ensure_ascii=False, indent=0)
+            os.replace(tmp, os.path.join(ISTEK, "kisiler.json"))
+            return self._text(200, "✅ Kaydedildi (%d cihaz). Raporlara en geç 5 dakika içinde yansır." % len(out))
+        # talep
+        site = str(d.get("site", "")).strip()[:120]
+        note = str(d.get("not", "") or "").strip()[:300]
+        if not site:
+            return self._text(400, "Site belirtilmedi.")
+        path = os.path.join(ISTEK, "talepler.jsonl")
+        try:
+            today = time.strftime("%Y-%m-%d")
+            n = sum(1 for ln in open(path, encoding="utf-8") if today in ln[:40])
+        except OSError:
+            n = 0
+        if n >= 30:
+            return self._text(429, "Bugün için talep sınırına ulaşıldı.")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"zaman": time.strftime("%Y-%m-%d %H:%M"), "site": site, "not": note,
+                                "kullanici": user, "ip": self.client_address[0]}, ensure_ascii=False) + "\n")
+        return self._text(200, "Talebiniz WIT'e iletildi: %s\nOnaylandıktan sonra uygulanacak." % site)
 
     def _text(self, code, msg):
         self.send_response(code)

@@ -2,6 +2,7 @@
 """Telegram bildirimi. Ayar: /etc/wit-report/telegram.conf
     token = 123456:ABC...
     chat_id = -100123456789
+    musteri_chat_id = -100987654321   (istege bagli: musteri yoneticisine sade haftalik ozet)
 Dosya yoksa ya da bos ise sessizce hicbir sey gondermez.
 Elle deneme:  sudo python3 /opt/wit-report/notify.py "deneme mesaji"
 """
@@ -36,11 +37,12 @@ def _site():
         return "WIT sunucu"
 
 
-def telegram(text):
+def telegram(text, key="chat_id", prefix=True):
+    """key: telegram.conf'taki hedef (chat_id = WIT grubu, musteri_chat_id = musteri yoneticisinin grubu)."""
     c = _conf()
-    if not c.get("token") or not c.get("chat_id"):
+    if not c.get("token") or not c.get(key):
         return False
-    data = urllib.parse.urlencode({"chat_id": c["chat_id"], "text": "[%s] " % _site() + text}).encode()
+    data = urllib.parse.urlencode({"chat_id": c[key], "text": ("[%s] " % _site() if prefix else "") + text}).encode()
     try:
         with urllib.request.urlopen("https://api.telegram.org/bot%s/sendMessage" % c["token"], data, timeout=20) as r:
             return json.load(r).get("ok", False)
