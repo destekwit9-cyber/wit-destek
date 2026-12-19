@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import http.server
 import os
+import re
 import secrets
 import sys
 import time
@@ -82,6 +83,9 @@ def set_password():
     if u:
         print("Mevcut kullanicilar: " + ", ".join("%s (%s)" % (n, r[0]) for n, r in sorted(u.items())))
     user = input("Kullanici adi [wit]: ").strip() or "wit"
+    if not re.fullmatch(r"[A-Za-z0-9._-]{2,32}", user.encode("utf-8", "surrogateescape").decode("utf-8", "replace")):
+        print("Kullanici adinda sadece Ingilizce harf, rakam, nokta, tire olabilir (Turkce harf yok). Ornek: wit, baycanli")
+        return
     eski = u.get(user, (None,))[0]
     vars_rol = eski or ("tam" if user.lower() == "wit" or not u else "musteri")
     rol = (input("Rol: tam (WIT teknisyeni) / musteri (sade menu) [%s]: " % vars_rol).strip().lower() or vars_rol)
