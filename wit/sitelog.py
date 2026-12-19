@@ -75,8 +75,21 @@ ip-api.com ipify.org ifconfig.me ipinfo.io ntp.org pool.ntp.org gvt1.com gvt2.co
 """.split())
 
 
+def generic_app(a):
+    return a in GENERIC or a.upper().startswith(("SSL", "TLS", "HTTP", "QUIC", "DNS"))
+
+
+def pretty(site):
+    """Uygulama adlari (or. OpenAI.ChatGPT) okunur hale gelir; alan adlari aynen kalir."""
+    site = plain(site)
+    if site != site.lower():
+        parts = site.replace("_", " ").split(".")
+        return parts[-1] + (" (" + " ".join(parts[:-1]) + ")" if len(parts) > 1 else "") if len(parts) == 2 else " ".join(parts)
+    return site
+
+
 def is_sys(site, cat=""):
-    if cat == "Güncelleme":
+    if cat == "Güncelleme" or generic_app(plain(site)):
         return True
     p = plain(site).split(".")
     return any(".".join(p[i:]) in SYS for i in range(len(p) - 1))
@@ -182,6 +195,7 @@ def base_domain(h):
     return ALIAS.get(b, b)
 
 
+SELF_IP = wsite.URL.split("//")[-1].split(":")[0].split("/")[0]  # izleme makinesinin kendi trafigi sayilmaz
 LAN = [ipaddress.ip_network(n, strict=False) for v in wsite.LINES.values() for n in v]
 CAM = [ipaddress.ip_network(n, strict=False) for n in wsite.KAMERA]
 
@@ -303,7 +317,7 @@ def listen():
             ip, site = v[0], v[3]
             r = agg.get((ip, site))
             cat = r[6] if r and r[6] != "Ağ servisi" else ""
-            out.append([ip, dhcp.get(ip) or names.get(ip, ""), plain(site), SITE_NAMES.get(site, ""), cat, v[1],
+            out.append([ip, dhcp.get(ip) or names.get(ip, ""), pretty(site), SITE_NAMES.get(site, ""), cat, v[1],
                         v[2], v[5], v[4], 1 if len(v) > 6 else 0, 1 if is_ad(site) else 0, 1 if is_sys(site, cat) else 0])
         tmp = os.path.join(OUT_DIR, ".ziyaretler.json.tmp")
         with open(tmp, "w") as f:
@@ -327,7 +341,7 @@ def listen():
                 kv = {}
             sid = kv.get("sessionid")
             src = kv.get("srcip", "")
-            if sid and lan_ip(src) and kv.get("dstintf") in wsite.WAN:
+            if sid and lan_ip(src) and src != SELF_IP and kv.get("dstintf") in wsite.WAN:
                 e = sess.get(sid)
                 if e is None:
                     e = sess[sid] = ["", "", "", None, None, now]
@@ -338,9 +352,9 @@ def listen():
                     hl = host.lower().rstrip(".")
                     e[0] = ("ad:" + b) if b and not host_is_ad(b) and host_is_ad(hl) else b
                 app = kv.get("app", "")
-                if app and app not in GENERIC and not e[1]:
+                if app and not generic_app(app) and not e[1]:
                     e[1] = app
-                cat = kv.get("catdesc") or ("" if app in GENERIC else CAT_TR.get(kv.get("appcat", ""), kv.get("appcat", "")))
+                cat = kv.get("catdesc") or ("" if generic_app(app) else CAT_TR.get(kv.get("appcat", ""), kv.get("appcat", "")))
                 if cat and not e[2]:
                     e[2] = cat
                 if kv.get("srcname") and src not in names:
@@ -656,7 +670,7 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
                 m = int(round(secs / 60.0))
                 dur = "1 dk'dan az" if secs < 60 else ("%d dk" % m if m < 60 else "%d sa %d dk" % (m // 60, m % 60))
                 nm = names.get(ip, "")
-                lb = ("%s <span class='mut'>(%s)</span>" % (esc(SITE_NAMES[site]), esc(site))) if site in SITE_NAMES else esc(plain(site))
+                lb = ("%s <span class='mut'>(%s)</span>" % (esc(SITE_NAMES[site]), esc(site))) if site in SITE_NAMES else esc(pretty(site))
                 p.append('<tr class="zv%s" data-k="%s"><td>%s</td><td><b>%s</b>%s</td><td class="mut">%s</td><td>%s – %s</td><td class="n"><b>%s</b></td><td class="n">%s</td></tr>'
                          % (" ad" if is_ad(site) else (" sy" if is_sys(site, cat) else ""), esc((nm + " " + ip + " " + site + " " + SITE_NAMES.get(site, "")).lower()),
                             ("<b>%s</b> <span class='mut'>(%s)</span>" % (esc(nm), esc(ip))) if nm else "<b>%s</b>" % esc(ip),
