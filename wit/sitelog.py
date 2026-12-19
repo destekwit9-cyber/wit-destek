@@ -62,6 +62,7 @@ contextweb.com districtm.io e-planning.net adition.com improvedigital.com 360yie
 admanmedia.com adtelligent.com betweendigital.com adhese.com adocean.pl gemius.com.tr refinery89.com
 prebid.org a-mo.net adtrafficquality.google fundingchoicesmessages.google.com imasdk.googleapis.com
 ezoic.net ezodn.com ampproject.org cdn.ampproject.org trustarc.com consensu.org quantcast.com usercentrics.eu
+adbind.net rapidtag.net pmbmonetize.live vidban.com nextmillmedia.com sharethis.com ex.co mrf.io
 didomi.io cookie-script.com iubenda.com tiqcdn.com tealiumiq.com permutive.com permutive.app piano.io tinypass.com
 """.split())
 SYS = set("""
@@ -72,7 +73,15 @@ avg.com bitdefender.com bitdefender.net sophos.com trendmicro.com symantec.com n
 apple.com icloud.com amazonaws.com cloudfront.net akamaihd.net akamaized.net akamai.net akamaiedge.net edgekey.net
 edgesuite.net fastly.net fastly-edge.com b-cdn.net jsdelivr.net cloudflare.com cloudflare.net cloudflare-dns.com
 ip-api.com ipify.org ifconfig.me ipinfo.io ntp.org pool.ntp.org gvt1.com gvt2.com
-""".split())
+adobe.io adobe.com adobelogin.com sfx.ms mozilla.net mozilla.com secomtrust.net cloudflare-ech.com hpwolf.com hp.com
+yimg.com media-amazon.com ssl-images-amazon.com px-cloud.net perimeterx.net github.com githubusercontent.com
+gstatic.com googleapis.com googleusercontent.com dropboxapi.com office.net msauth.net msftauth.net microsoftonline.com""".split())
+# app-name rules
+APP_AD = re.compile(r"(^|\.)(Ads|Analytics|Advertising|DoubleClick|AdSense|AdMob)(\.|$)", re.I)
+APP_SYS = re.compile(r"(^|\.)(Services|Messaging|Push|Push\.Notification|Notification|Authentication|Update|Windows\.Update|"
+                     r"CloudFront|AWS|AWS_IoT|IoT|Store|Play|Telemetry|Login|Accounts|Sync|Certificate|OCSP|CDN|"
+                     r"Weather|News)(\.|$)|^(NTP|Teredo|Traceroute|ICMP|SNMP|STUN|SSDP|mDNS|LLMNR|NetBIOS|SMTP|Kerberos|LDAP|"
+                     r"Microsoft\.Windows\.Update)$", re.I)
 
 
 def generic_app(a):
@@ -88,9 +97,13 @@ def pretty(site):
     return site
 
 
-def is_sys(site, cat=""):
+def is_sys(site, cat="", secs=0, byt=0):
     if cat == "Güncelleme" or generic_app(plain(site)):
         return True
+    if secs > 1800 and byt < 100 * 1024:  # saatlerce acik bekleyen kucuk baglanti (AnyDesk/push bekleme)
+        return True
+    if site != site.lower():
+        return bool(APP_SYS.search(plain(site)))
     p = plain(site).split(".")
     return any(".".join(p[i:]) in SYS for i in range(len(p) - 1))
 
@@ -151,6 +164,8 @@ def update_ads():
 
 
 def host_is_ad(h):
+    if h != h.lower():  # uygulama adi (or. Google.Ads)
+        return bool(APP_AD.search(h))
     p = h.split(".")
     return any(".".join(p[i:]) in ADS or ".".join(p[i:]) in ADS_EXT for i in range(len(p) - 1))
 
@@ -248,6 +263,11 @@ def listen():
                 del vis[:len(vis) - 20000]  # (ip, site) -> [up, down, n, first, last, hours, cat, app]
     last_flush = time.time()
     seen_ips = set(ip for ip, _ in agg)
+    if not os.path.exists(AD_FILE):
+        try:
+            update_ads()
+        except Exception as ex:
+            print("reklam listesi indirilemedi:", ex, flush=True)
     load_ads()
     ads_loaded = time.time()
     print("dinleniyor udp/%d, %d reklam adresi" % (PORT, len(ADS_EXT)), flush=True)
@@ -315,10 +335,15 @@ def listen():
         out = []
         for v in snap[:3000]:
             ip, site = v[0], v[3]
+            if ip == SELF_IP:
+                continue
             r = agg.get((ip, site))
             cat = r[6] if r and r[6] != "Ağ servisi" else ""
-            out.append([ip, dhcp.get(ip) or names.get(ip, ""), pretty(site), SITE_NAMES.get(site, ""), cat, v[1],
-                        v[2], v[5], v[4], 1 if len(v) > 6 else 0, 1 if is_ad(site) else 0, 1 if is_sys(site, cat) else 0])
+            nm = dhcp.get(ip) or ""
+            if not nm or "\ufffd" in nm:
+                nm = names.get(ip) or nm
+            out.append([ip, nm.replace("\ufffd", "ı"), pretty(site), SITE_NAMES.get(site, ""), cat, v[1],
+                        v[2], v[5], v[4], 1 if len(v) > 6 else 0, 1 if is_ad(site) else 0, 1 if is_sys(site, cat, v[5], v[4]) else 0])
         tmp = os.path.join(OUT_DIR, ".ziyaretler.json.tmp")
         with open(tmp, "w") as f:
             json.dump({"t": time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(nowt)), "rows": out}, f,
@@ -357,7 +382,7 @@ def listen():
                 cat = kv.get("catdesc") or ("" if generic_app(app) else CAT_TR.get(kv.get("appcat", ""), kv.get("appcat", "")))
                 if cat and not e[2]:
                     e[2] = cat
-                if kv.get("srcname") and src not in names:
+                if kv.get("srcname") and (src not in names or "\ufffd" in names[src]):
                     names[src] = kv["srcname"]
                 if kv.get("type") == "traffic":
                     try:
@@ -651,7 +676,8 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
         p.append('<div class="per">%s</div>' % "".join(
             '<a href="%s"%s>%s</a>' % (f, ' class="on"' if f == fname else "", esc(t)) for f, t, _ in vspecs))
         nad = sum(1 for _d, v, _c in rows if is_ad(v[3]))
-        nsy = sum(1 for _d, v, c in rows if not is_ad(v[3]) and is_sys(v[3], c))
+        rows = [x for x in rows if x[1][0] != SELF_IP]
+        nsy = sum(1 for _d, v, c in rows if not is_ad(v[3]) and is_sys(v[3], c, v[5], v[4]))
         p.append('<style>tr.ad{display:none}body.ads tr.ad{display:table-row}tr.ad td{opacity:.55}</style>'
                  '<div class="card"><input class="q" placeholder="Cihaz adı, IP veya site ara… (ör. instagram, 192.168.2.62)" '
                  'oninput="var q=this.value.toLowerCase();document.querySelectorAll(\'tr.zv\').forEach(function(e){e.style.display=e.dataset.k.indexOf(q)<0?\'none\':\'\'})">'
@@ -672,7 +698,7 @@ input.q{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:1
                 nm = names.get(ip, "")
                 lb = ("%s <span class='mut'>(%s)</span>" % (esc(SITE_NAMES[site]), esc(site))) if site in SITE_NAMES else esc(pretty(site))
                 p.append('<tr class="zv%s" data-k="%s"><td>%s</td><td><b>%s</b>%s</td><td class="mut">%s</td><td>%s – %s</td><td class="n"><b>%s</b></td><td class="n">%s</td></tr>'
-                         % (" ad" if is_ad(site) else (" sy" if is_sys(site, cat) else ""), esc((nm + " " + ip + " " + site + " " + SITE_NAMES.get(site, "")).lower()),
+                         % (" ad" if is_ad(site) else (" sy" if is_sys(site, cat, secs, byt) else ""), esc((nm + " " + ip + " " + site + " " + SITE_NAMES.get(site, "")).lower()),
                             ("<b>%s</b> <span class='mut'>(%s)</span>" % (esc(nm), esc(ip))) if nm else "<b>%s</b>" % esc(ip),
                             lb, (' <span class="tag">%s</span>' % esc(cat)) if cat else "",
                             d[8:10] + "." + d[5:7] + "." + d[:4], esc(st), "<i>hâlâ açık</i>" if still else esc(en), dur, fmt_b(byt)))
