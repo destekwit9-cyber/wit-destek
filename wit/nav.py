@@ -6,18 +6,21 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import wsite  # noqa: E402
 
+# 4. alan: kimin menusunde gorunur. None = herkes, "tam" = sadece WIT girisi, "musteri" = sadece musteri girisi.
+# (web.py rol bilgisini sayfaya ekler; musteri girisi "tam" sayfalari acamaz)
 PAGES = [
-    ("index.html", "Uzak destek", "Bağlanan cihazlar, destek oturumları, indirme sayıları"),
-    ("canli.html", "● Canlı", "Şu an internete bağlı cihazlar ve anlık hızları"),
-    ("trafik.html", "İnternet kullanımı", "Hangi cihaz ne kadar indirip yüklüyor, hatların doluluğu"),
-    ("baglantilar.html", "Bağlantılar", "Hangi cihaz hangi şirkete/hizmete ne kadar veri gönderip aldı"),
-    ("siteler.html", "Siteler", "Hangi cihaz hangi siteye ve uygulamaya ne zaman girdi"),
-    ("ziyaretler.html", "Ziyaretler", "Kim hangi siteye ne zaman girdi, ne kadar kaldı"),
-    ("guvenlik.html", "Güvenlik", "Engellenen saldırılar, virüsler, VPN ve yönetici girişleri"),
-    ("durum.html", "Durum", "Cihazlar açık mı, internet kesintileri, FortiGate sağlığı ve lisanslar"),
-    ("kameralar.html", "Kameralar", "Kamera ağının internet trafiği: hangi kamera ne kadar, nereye veri gönderiyor"),
-    ("trafik.html#hiz", "Hız testi", "Sağlayıcının saat saat verdiği gerçek hız"),
-    ("cihazlar.html", "Ağdaki cihazlar", "Şu an bağlı olan ve daha önce görülen bütün cihazlar"),
+    ("index.html", "Uzak destek", "Bağlanan cihazlar, destek oturumları, indirme sayıları", None),
+    ("canli.html", "● Canlı", "Şu an internete bağlı cihazlar ve anlık hızları", None),
+    ("trafik.html", "İnternet kullanımı", "Hangi cihaz ne kadar indirip yüklüyor, hatların doluluğu", None),
+    ("baglantilar.html", "Bağlantılar", "Hangi cihaz hangi şirkete/hizmete ne kadar veri gönderip aldı", "tam"),
+    ("siteler.html", "Siteler", "Hangi cihaz hangi siteye ve uygulamaya ne zaman girdi", None),
+    ("ziyaretler.html", "Ziyaretler", "Kim hangi siteye ne zaman girdi, ne kadar kaldı", None),
+    ("guvenlik.html", "Güvenlik", "Engellenen saldırılar, virüsler, VPN ve yönetici girişleri", "tam"),
+    ("guvenlik-ozet.html", "Güvenlik", "Firewall'un sizin için engelledikleri", "musteri"),
+    ("durum.html", "Durum", "Cihazlar açık mı, internet kesintileri, FortiGate sağlığı ve lisanslar", "tam"),
+    ("kameralar.html", "Kameralar", "Kamera ağının internet trafiği: hangi kamera ne kadar, nereye veri gönderiyor", None),
+    ("trafik.html#hiz", "Hız testi", "Sağlayıcının saat saat verdiği gerçek hız", None),
+    ("cihazlar.html", "Ağdaki cihazlar", "Şu an bağlı olan ve daha önce görülen bütün cihazlar", "tam"),
 ]
 
 CSS = """
@@ -57,9 +60,9 @@ def header(active, updated, note="15 dakikada bir yenilenir"):
     """active: PAGES icindeki href. updated: 'GG.AA.YYYY SS:DD'."""
     tabs = []
     title, desc = "", ""
-    for href, name, d in PAGES:
+    for href, name, d, rol in PAGES:
         if (href.endswith("#hiz") and not wsite.HIZ) or (href == "kameralar.html" and not wsite.KAMERA) \
-                or (href in ("siteler.html", "ziyaretler.html", "guvenlik.html") and not wsite.SITE) \
+                or (href in ("siteler.html", "ziyaretler.html", "guvenlik.html", "guvenlik-ozet.html") and not wsite.SITE) \
                 or (href == "durum.html" and not os.path.exists("/etc/systemd/system/wit-izle.timer")):
             continue
         if href == "index.html" and not wsite.DESTEK:
@@ -69,7 +72,8 @@ def header(active, updated, note="15 dakikada bir yenilenir"):
             title, desc = name.lstrip("● "), d
             if href == "destek.html":
                 desc = "WIT Destek programını indirip WIT teknisyenine bağlanın"
-        tabs.append('<a href="%s"%s>%s</a>' % (href, ' class="on"' if on else "", html.escape(name)))
+        tabs.append('<a href="%s"%s%s>%s</a>' % (href, ' class="on"' if on else "", (' data-rol="%s"' % rol) if rol else "",
+                                                 html.escape(name)))
     nm = wsite.NAME
     logo = html.escape(nm).replace("·", "<span>·</span>") if "·" in nm else html.escape(nm)
     return ('<style>%s</style><nav class="wn"><div class="wn-in"><a class="wn-logo" href="%s">%s</a>'

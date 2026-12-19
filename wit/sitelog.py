@@ -923,6 +923,55 @@ def sec_pages(css, nav_header, names, company, upd):
         with open(tmp, "w", encoding="utf-8") as f:
             f.write("".join(p))
         os.replace(tmp, os.path.join(OUT_DIR, fname))
+    sec_summary(css, nav_header, names, upd)
+
+
+def sec_summary(css, nav_header, names, upd):
+    """Musteri icin sade guvenlik ozeti (IP ve saldiri ayrintisi yok)."""
+    td = dt.date.today()
+    per = {}
+    allev = []
+    for i in range(29, -1, -1):
+        d = (td - dt.timedelta(days=i)).isoformat()
+        e, _c = load_sec(d)
+        dd = d[8:10] + "." + d[5:7] + "." + d[:4]
+        for x in e:
+            allev.append([i, dd] + x)
+    for label, days in (("Bugün", 1), ("Son 7 gün", 7), ("Son 30 gün", 30)):
+        ev = [x for x in allev if x[0] < days]
+        per[label] = {
+            "saldiri": sum(1 for x in ev if x[3] == "saldiri" and x[9] in ("dropped", "reset", "blocked", "block")),
+            "virus": sum(1 for x in ev if x[3] == "virus"),
+            "botnet": sum(1 for x in ev if x[3] == "botnet"),
+            "engel": sum(1 for x in ev if x[3] in ("uygulama", "web")),
+        }
+    p = [css.replace("WIT – Siteler", "WIT – Güvenlik"), nav_header("guvenlik-ozet.html", upd, "5 dakikada bir yenilenir"), "<main>"]
+    m = per["Son 30 gün"]
+    p.append('<div class="card" style="font-size:17px;line-height:1.6">🛡️ Son 30 günde firewall\'unuz internetten gelen <b>%d saldırı denemesini</b> engelledi'
+             '%s. %s</div>' % (m["saldiri"],
+                               (", <b>%d virüslü dosyayı</b> durdurdu" % m["virus"]) if m["virus"] else "",
+                               "Zararlı sunuculara bağlanmaya çalışan bir bilgisayar görülmedi." if not m["botnet"]
+                               else "<b>%d kez</b> bir bilgisayarın zararlı bir sunucuya bağlanma denemesi engellendi; WIT bu bilgisayarları kontrol ediyor." % m["botnet"]))
+    p.append('<div class="card"><table><tr><th></th><th class="n">Engellenen saldırı</th><th class="n">Virüs</th><th class="n">Zararlı bağlantı</th><th class="n">Engellenen uygulama / site</th></tr>')
+    for label, v in per.items():
+        p.append('<tr><td><b>%s</b></td><td class="n">%d</td><td class="n">%d</td><td class="n">%d</td><td class="n">%d</td></tr>'
+                 % (label, v["saldiri"], v["virus"], v["botnet"], v["engel"]))
+    p.append("</table></div>")
+    imp = [x for x in allev if x[3] in ("virus", "botnet")]
+    if imp:
+        p.append('<h2>Virüs ve zararlı bağlantı görülen bilgisayarlar</h2><div class="card"><table><tr><th>Tarih</th><th>Saat</th><th>Bilgisayar</th><th>Ne</th><th>Sonuç</th></tr>')
+        for x in imp[::-1][:50]:
+            n = names.get(x[4], "")
+            p.append('<tr><td class="mut">%s</td><td>%s</td><td><b>%s</b>%s</td><td>%s<br><span class="mut">%s</span></td><td>%s</td></tr>'
+                     % (x[1], x[2][:5], esc(n or x[4]), (" <span class='mut'>(%s)</span>" % esc(x[4])) if n else "",
+                        esc(KIND_TR.get(x[3], x[3])), esc(x[7]), esc(ACT_TR.get(x[9], x[9]))))
+        p.append("</table></div>")
+    p.append('<p class="mut">İnternete açık her şirket her gün otomatik saldırı ve tarama denemeleriyle karşılaşır; bunlar FortiGate tarafından durdurulur. '
+             'Önemli bir durumda (virüs, zararlı bağlantı) WIT anında bilgilendirilir ve sizinle iletişime geçer.</p></main></body></html>')
+    tmp = os.path.join(OUT_DIR, ".guvenlik-ozet.html.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("".join(p))
+    os.replace(tmp, os.path.join(OUT_DIR, "guvenlik-ozet.html"))
 
 
 VIS_NOTE = ('Bir ziyaret: aynı cihazın aynı siteyle aralıksız bağlantısı; 5 dakikadan uzun ara verilirse yeni ziyaret sayılır. '

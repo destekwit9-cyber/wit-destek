@@ -2,8 +2,15 @@
 """WIT rapor sayfalari icin sifreli web sunucusu (port 8080).
 
 /var/lib/wit-report klasorunu kullanici adi + sifre ile sunar.
-Sifre belirlemek / degistirmek:  sudo python3 /opt/wit-report/web.py --sifre
-Sifre /etc/wit-report/web.conf icinde PBKDF2 ozeti olarak saklanir (duz metin degil).
+Kullanici eklemek / sifre degistirmek:  sudo python3 /opt/wit-report/web.py --sifre
+Kullanicilari listelemek:                sudo python3 /opt/wit-report/web.py --liste
+Kullanici silmek:                        sudo python3 /opt/wit-report/web.py --sil AD
+Rol degistirmek:                         sudo python3 /opt/wit-report/web.py --rol AD musteri
+Sifreler /etc/wit-report/web.conf icinde PBKDF2 ozeti olarak saklanir (duz metin degil).
+
+Iki rol var:
+  tam     -> WIT teknisyeni: butun sayfalar
+  musteri -> musteri yoneticisi: sade menu (Durum, Baglantilar, Agdaki cihazlar, Guvenlik ayrintisi yok)
 """
 import base64
 import functools
@@ -22,6 +29,34 @@ PORT = 8080
 ITER = 200_000
 ISTEK = "/var/lib/wit-istek"  # systemd StateDirectory (web servisi yazabilir)
 ARALIK = 20 * 60  # elle hiz testi en fazla 20 dakikada bir
+
+
+MUSTERI_SAYFA = {"canli.html", "canli.json", "trafik.html", "siteler.html", "siteler-dun.html", "siteler-7.html",
+                 "ziyaretler.html", "ziyaretler-dun.html", "ziyaretler-7.html", "ziyaretler.json", "kameralar.html",
+                 "destek.html", "guvenlik-ozet.html", "favicon.ico"}
+ROL_CSS = {"musteri": '[data-rol="tam"]{display:none!important}', "tam": '[data-rol="musteri"]{display:none!important}'}
+
+
+def users(c=None):
+    """{ad: (rol, salt, ozet)}. Eski tek kullanicili bicim (kullanici/salt/ozet) 'tam' rolu sayilir."""
+    c = load() if c is None else c
+    u = {}
+    if c.get("kullanici") and c.get("ozet"):
+        u[c["kullanici"]] = ("tam", c.get("salt", ""), c["ozet"])
+    for k, v in c.items():
+        if k.startswith("kullanici.") and len(v.split()) == 3:
+            rol, salt, oz = v.split()
+            u[k[len("kullanici."):]] = (rol, salt, oz)
+    return u
+
+
+def save(u):
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    with open(CONF, "w", encoding="utf-8") as f:
+        f.write("# web.py --sifre ile duzenleyin. Bicim: kullanici.AD = rol salt ozet\n")
+        for name, (rol, salt, oz) in sorted(u.items()):
+            f.write("kullanici.%s = %s %s %s\n" % (name, rol, salt, oz))
+    os.chmod(CONF, 0o600)
 
 
 def load():
@@ -43,7 +78,16 @@ def digest(pw, salt):
 
 
 def set_password():
+    u = users()
+    if u:
+        print("Mevcut kullanicilar: " + ", ".join("%s (%s)" % (n, r[0]) for n, r in sorted(u.items())))
     user = input("Kullanici adi [wit]: ").strip() or "wit"
+    eski = u.get(user, (None,))[0]
+    vars_rol = eski or ("tam" if user.lower() == "wit" or not u else "musteri")
+    rol = (input("Rol: tam (WIT teknisyeni) / musteri (sade menu) [%s]: " % vars_rol).strip().lower() or vars_rol)
+    if rol not in ("tam", "musteri"):
+        print("Rol 'tam' ya da 'musteri' olmali.")
+        return
     while True:
         p1 = getpass.getpass("Yeni sifre: ")
         if len(p1) < 8:
@@ -57,11 +101,45 @@ def set_password():
     fix = lambda t: t.encode("utf-8", "surrogateescape").decode("utf-8", "replace")  # noqa: E731
     user, p1 = fix(user), fix(p1)
     salt = secrets.token_hex(16)
-    os.makedirs(os.path.dirname(CONF), exist_ok=True)
-    with open(CONF, "w", encoding="utf-8") as f:
-        f.write("kullanici = %s\nsalt = %s\nozet = %s\n" % (user, salt, digest(p1, salt)))
-    os.chmod(CONF, 0o600)
-    print("Sifre kaydedildi. Web sunucusu yeniden baslatiliyor...")
+    u[user] = (rol, salt, digest(p1, salt))
+    save(u)
+    print("Kaydedildi: %s (%s). Web sunucusu yeniden baslatiliyor..." % (user, rol))
+    os.system("systemctl restart wit-report-web.service")
+
+
+def list_users():
+    u = users()
+    if not u:
+        print("Kullanici yok. Eklemek icin: sudo python3 /opt/wit-report/web.py --sifre")
+    for n, (rol, _s, _o) in sorted(u.items()):
+        print("%-20s %s" % (n, "tam (WIT teknisyeni, butun sayfalar)" if rol == "tam" else "musteri (sade menu)"))
+
+
+def set_role(name, rol):
+    u = users()
+    if name not in u or rol not in ("tam", "musteri"):
+        print("Kullanim: web.py --rol AD tam|musteri   (kullanicilar: %s)" % ", ".join(sorted(u)))
+        return
+    u[name] = (rol,) + u[name][1:]
+    if not any(r[0] == "tam" for r in u.values()):
+        print("En az bir 'tam' kullanici kalmali; once WIT kullanicisi ekleyin (--sifre).")
+        return
+    save(u)
+    print("%s artik: %s" % (name, rol))
+    os.system("systemctl restart wit-report-web.service")
+
+
+def del_user(name):
+    u = users()
+    if name not in u:
+        print("Boyle bir kullanici yok:", name)
+        return
+    if u[name][0] == "tam" and sum(1 for r in u.values() if r[0] == "tam") == 1:
+        print("Son 'tam' kullanici silinemez; once baska bir WIT kullanicisi ekleyin.")
+        return
+    del u[name]
+    save(u)
+    print("Silindi:", name)
     os.system("systemctl restart wit-report-web.service")
 
 
@@ -72,18 +150,51 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         pass
 
     def _ok(self):
-        c = load()
-        if not c.get("ozet"):
-            return False
+        """Dogru giriste rolu ('tam' / 'musteri'), yoksa None dondurur."""
         h = self.headers.get("Authorization", "")
         if not h.startswith("Basic "):
-            return False
+            return None
         try:
             user, pw = base64.b64decode(h[6:]).decode("utf-8").split(":", 1)
         except Exception:
-            return False
-        return hmac.compare_digest(user, c.get("kullanici", "")) and \
-            hmac.compare_digest(digest(pw, c["salt"]), c["ozet"])
+            return None
+        u = users().get(user)
+        if u and hmac.compare_digest(digest(pw, u[1]), u[2]):
+            return u[0]
+        return None
+
+    def _page(self):
+        return self.path.split("?", 1)[0].split("#", 1)[0].lstrip("/")
+
+    def _serve(self, rol, head_only=False):
+        page = self._page()
+        if page == "":
+            target = "index.html" if (rol == "tam" and os.path.exists(os.path.join(ROOT, "index.html"))) else "canli.html"
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.end_headers()
+            return
+        if "/" in page or page.startswith("."):
+            return self._text(404, "Yok.")
+        if rol == "musteri" and page not in MUSTERI_SAYFA:
+            return self._text(403, "Bu sayfa WIT teknisyeni girişi gerektirir.")
+        path = os.path.join(ROOT, page)
+        if page.endswith(".html") and os.path.isfile(path):
+            body = open(path, "rb").read().replace(b"</head>", ("<style>%s</style></head>" % ROL_CSS[rol]).encode(), 1)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not head_only:
+                self.wfile.write(body)
+            return
+        if head_only:
+            return super().do_HEAD()
+        return super().do_GET()
+
+    def list_directory(self, path):
+        self.send_error(404, "Yok.")
+        return None
 
     def _deny(self):
         ip = self.client_address[0]
@@ -97,23 +208,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("WWW-Authenticate", 'Basic realm="WIT rapor", charset="UTF-8"')
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.end_headers()
-        msg = "Sifre gerekli." if load().get("ozet") else "Sifre henuz belirlenmedi: sudo python3 /opt/wit-report/web.py --sifre"
+        msg = "Sifre gerekli." if users() else "Sifre henuz belirlenmedi: sudo python3 /opt/wit-report/web.py --sifre"
         self.wfile.write(msg.encode())
 
     def do_GET(self):
-        if not self._ok():
+        rol = self._ok()
+        if not rol:
             return self._deny()
         if self.path.startswith("/canli"):  # canli sayfaya bakiliyor: olcumu calistir
             try:
                 open(os.path.join(ISTEK, "canli-izleniyor"), "w").close()
             except OSError:
                 pass
-        super().do_GET()
+        self._serve(rol)
 
     def do_HEAD(self):
-        if not self._ok():
+        rol = self._ok()
+        if not rol:
             return self._deny()
-        super().do_HEAD()
+        self._serve(rol, head_only=True)
 
     def do_POST(self):
         if not self._ok():
@@ -152,6 +265,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 def main():
     if "--sifre" in sys.argv:
         return set_password()
+    if "--liste" in sys.argv:
+        return list_users()
+    if "--rol" in sys.argv:
+        i = sys.argv.index("--rol")
+        return set_role(*(sys.argv[i + 1:i + 3] + ["", ""])[:2])
+    if "--sil" in sys.argv:
+        i = sys.argv.index("--sil")
+        return del_user(sys.argv[i + 1] if len(sys.argv) > i + 1 else "")
     srv = http.server.ThreadingHTTPServer(("", PORT), functools.partial(Handler, directory=ROOT))
     srv.serve_forever()
 
